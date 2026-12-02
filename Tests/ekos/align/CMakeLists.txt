@@ -8,6 +8,11 @@ TARGET_LINK_LIBRARIES( test_mountmodel_manualdome ${TEST_LIBRARIES})
 ADD_TEST( NAME TestMountModelManualDome COMMAND test_mountmodel_manualdome )
 SET_TESTS_PROPERTIES( TestMountModelManualDome PROPERTIES LABELS "stable")
 
+ADD_EXECUTABLE( test_mountmodel_reorder test_mountmodel_reorder.cpp )
+TARGET_LINK_LIBRARIES( test_mountmodel_reorder ${TEST_LIBRARIES})
+ADD_TEST( NAME TestMountModelReorder COMMAND test_mountmodel_reorder )
+SET_TESTS_PROPERTIES( TestMountModelReorder PROPERTIES LABELS "stable")
+
 ADD_EXECUTABLE( test_poleaxis test_poleaxis.cpp )
 TARGET_LINK_LIBRARIES( test_poleaxis ${TEST_LIBRARIES})
 ADD_TEST( NAME TestPoleAxis COMMAND test_poleaxis )
