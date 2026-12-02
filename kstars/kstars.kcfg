@@ -2987,6 +2987,18 @@
          <label>Time to wait in milliseconds after telescope slewing is complete before starting the next capture.</label>
          <default>1500</default>
       </entry>
+      <entry name="AlignApplyPointingOffset" type="Bool">
+         <label>Add a pointing offset to the plate solve solution before syncing or slewing. Use it when the telescope that plate solves is not on the mount axis.</label>
+         <default>false</default>
+      </entry>
+      <entry name="AlignPointingOffsetRA" type="Double">
+         <label>Pointing offset in RA, in arcseconds.</label>
+         <default>0</default>
+      </entry>
+      <entry name="AlignPointingOffsetDE" type="Double">
+         <label>Pointing offset in DE, in arcseconds.</label>
+         <default>0</default>
+      </entry>
       <entry name="AstrometryUseNoFITS2FITS" type="Bool">
          <label>Do not sanitize FITS. This option should only be checked if astrometry.net version is 0.67 or earlier. Uncheck for any versions greater than 0.67.</label>
          <default>false</default>
