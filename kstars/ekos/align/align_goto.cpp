@@ -511,11 +511,13 @@ void Align::Sync()
 {
     setState(ALIGN_SYNCING);
 
-    if (m_Mount->Sync(&m_AlignCoord))
+    SkyPoint syncCoord = applyPointingOffset(m_AlignCoord);
+
+    if (m_Mount->Sync(&syncCoord))
     {
         Q_EMIT newStatus(state);
         appendLogText(
-            i18n("Syncing to RA (%1) DEC (%2)", m_AlignCoord.ra().toHMSString(), m_AlignCoord.dec().toDMSString()));
+            i18n("Syncing to RA (%1) DEC (%2)", syncCoord.ra().toHMSString(), syncCoord.dec().toDMSString()));
     }
     else
     {
@@ -570,8 +572,11 @@ void Align::SlewToTarget()
         {
             if (!RotatorGOTO)
             {
-                m_TargetCoord.setRA(m_TargetCoord.ra() - m_AlignCoord.ra().deltaAngle(m_DestinationCoord.ra()));
-                m_TargetCoord.setDec(m_TargetCoord.dec() - m_AlignCoord.dec().deltaAngle(m_DestinationCoord.dec()));
+                // The mount axis is at the solution plus the pointing offset, so the slew has to be
+                // computed from there rather than from the raw solution.
+                SkyPoint mountSolution = applyPointingOffset(m_AlignCoord);
+                m_TargetCoord.setRA(m_TargetCoord.ra() - mountSolution.ra().deltaAngle(m_DestinationCoord.ra()));
+                m_TargetCoord.setDec(m_TargetCoord.dec() - mountSolution.dec().deltaAngle(m_DestinationCoord.dec()));
                 qCDebug(KSTARS_EKOS_ALIGN) << "Differential slew - Target RA:" << m_TargetCoord.ra().toHMSString()
                                            << " DE:" << m_TargetCoord.dec().toDMSString();
             }
@@ -594,6 +599,115 @@ void Align::resumeManualDomeCapture()
     if (alignSettlingTime->value() >= DELAY_THRESHOLD_NOTIFY)
         appendLogText(i18n("Settling..."));
 
+    scheduleCaptureAndSolve(alignSettlingTime->value());
+}
+
+SkyPoint Align::offsetCoordinate(const SkyPoint &coord, double raArcsec, double decArcsec)
+{
+    SkyPoint result = coord;
+
+    // Shift the catalog and the apparent coordinates by the same amount so the epoch relationship is kept.
+    dms ra0 = coord.ra0();
+    ra0.setD(ra0.Degrees() + raArcsec / 3600.0);
+    result.setRA0(ra0);
+
+    dms ra = coord.ra();
+    ra.setD(ra.Degrees() + raArcsec / 3600.0);
+    result.setRA(ra);
+
+    dms de0 = coord.dec0();
+    de0.setD(de0.Degrees() + decArcsec / 3600.0);
+    result.setDec0(de0);
+
+    dms de = coord.dec();
+    de.setD(de.Degrees() + decArcsec / 3600.0);
+    result.setDec(de);
+
+    return result;
+}
+
+void Align::coordinateOffset(const SkyPoint &from, const SkyPoint &to, double &raArcsec, double &decArcsec)
+{
+    // deltaAngle() normalizes to [-180, 180] degrees, which handles the RA wrap at 0h/24h.
+    raArcsec = from.ra().deltaAngle(to.ra()).Degrees() * 3600.0;
+    decArcsec = from.dec().deltaAngle(to.dec()).Degrees() * 3600.0;
+}
+
+SkyPoint Align::applyPointingOffset(const SkyPoint &coord) const
+{
+    if (!Options::alignApplyPointingOffset())
+        return coord;
+
+    return offsetCoordinate(coord, alignPointingOffsetRA->value(), alignPointingOffsetDE->value());
+}
+
+void Align::setPointingOffset(double raArcsec, double decArcsec)
+{
+    alignPointingOffsetRA->setValue(raArcsec);
+    alignPointingOffsetDE->setValue(decArcsec);
+    alignApplyPointingOffset->setChecked(true);
+    syncSettings();
+}
+
+void Align::slotMeasureOffsetFromMount()
+{
+    if (!m_Mount)
+    {
+        appendLogText(i18n("No mount connected, so the pointing offset cannot be measured."));
+        return;
+    }
+
+    if (!m_HaveSolution)
+    {
+        appendLogText(i18n("Plate solve an image first: the offset is measured against the last solution."));
+        return;
+    }
+
+    auto nvp = m_Mount->getNumber(m_Mount->isJ2000() ? "EQUATORIAL_COORD" : "EQUATORIAL_EOD_COORD");
+
+    if (!nvp.getNumber())
+    {
+        appendLogText(i18n("The mount did not report its coordinates, so the pointing offset cannot be measured."));
+        return;
+    }
+
+    // RA and DE of the mount axis, in the epoch the mount reports.
+    SkyPoint mountCoord(nvp.getNumber()->np[0].value, nvp.getNumber()->np[1].value);
+    const SkyPoint solution = m_Mount->isJ2000() ? SkyPoint(m_AlignCoord.ra0(), m_AlignCoord.dec0()) : m_AlignCoord;
+
+    double raArcsec, decArcsec;
+    coordinateOffset(mountCoord, solution, raArcsec, decArcsec);
+
+    setPointingOffset(raArcsec, decArcsec);
+
+    appendLogText(i18n("Pointing offset measured against the mount position: RA %1 arcsec, DE %2 arcsec. "
+                       "Solutions are now shifted by it before syncing or slewing.",
+                       QString::number(raArcsec, 'f', 1), QString::number(decArcsec, 'f', 1)));
+}
+
+void Align::slotMeasureOffsetFromSolve()
+{
+    if (!m_HaveSolution)
+    {
+        appendLogText(i18n("Plate solve an image first: the second solve is compared with the last solution."));
+        return;
+    }
+
+    if (m_measuringOffset)
+    {
+        appendLogText(i18n("An offset measurement is already in progress."));
+        return;
+    }
+
+    m_OffsetReference = m_AlignCoord;
+    m_measuringOffset = true;
+
+    // The mount must not move between the two solves, otherwise the difference would not be the
+    // angle between the two optical axes.
+    m_savedGotoMode = m_CurrentGotoMode;
+    setSolverAction(GOTO_NOTHING);
+
+    appendLogText(i18n("Capturing and solving a second image to measure the offset between the two optical axes..."));
     scheduleCaptureAndSolve(alignSettlingTime->value());
 }
 
