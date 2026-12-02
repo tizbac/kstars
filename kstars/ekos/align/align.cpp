@@ -146,6 +146,9 @@ Align::Align(const QSharedPointer<ProfileInfo> &activeProfile) : m_ActiveProfile
 
     connect(stopB, &QPushButton::clicked, this, &Ekos::Align::abort);
 
+    connect(measureOffsetMountB, &QPushButton::clicked, this, &Ekos::Align::slotMeasureOffsetFromMount);
+    connect(measureOffsetSolveB, &QPushButton::clicked, this, &Ekos::Align::slotMeasureOffsetFromSolve);
+
     // Effective FOV Edit
     connect(FOVOut, &QLineEdit::editingFinished, this, &Align::syncFOV);
 

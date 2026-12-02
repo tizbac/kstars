@@ -328,14 +328,19 @@ void Align::calculateAlignTargetDiff()
     // Scale the RA difference by cos(dec) to get the true angular (great-circle) separation.
     // Lines of RA converge toward the poles, so a raw RA-coordinate difference overstates the
     // actual on-sky separation more and more as declination increases.
-    m_TargetDiffRA = (m_AlignCoord.ra().deltaAngle(m_TargetCoord.ra())).Degrees() * 3600 *
+    // With a pointing offset configured, the mount axis is not at the solution but at the solution
+    // plus the offset, so the error has to be measured from there.
+    SkyPoint mountSolution = applyPointingOffset(m_AlignCoord);
+    mountSolution.EquatorialToHorizontal(KStarsData::Instance()->lst(), KStarsData::Instance()->geo()->lat());
+
+    m_TargetDiffRA = (mountSolution.ra().deltaAngle(m_TargetCoord.ra())).Degrees() * 3600 *
                      cos(m_TargetCoord.dec().radians());  // arcsec
-    m_TargetDiffDE = (m_AlignCoord.dec().deltaAngle(m_TargetCoord.dec())).Degrees() * 3600;  // arcsec
+    m_TargetDiffDE = (mountSolution.dec().deltaAngle(m_TargetCoord.dec())).Degrees() * 3600;  // arcsec
 
     // Must update target coordinate horizontal coordinates.
     m_TargetCoord.EquatorialToHorizontal(KStarsData::Instance()->lst(), KStarsData::Instance()->geo()->lat());
-    m_TargetDiffAZ = (m_AlignCoord.az().deltaAngle(m_TargetCoord.az())).Degrees() * 3600;  // arcsec
-    m_TargetDiffAL = (m_AlignCoord.alt().deltaAngle(m_TargetCoord.alt())).Degrees() * 3600;  // arcsec
+    m_TargetDiffAZ = (mountSolution.az().deltaAngle(m_TargetCoord.az())).Degrees() * 3600;  // arcsec
+    m_TargetDiffAL = (mountSolution.alt().deltaAngle(m_TargetCoord.alt())).Degrees() * 3600;  // arcsec
 
     if (matchPAHStage(PAA::PAH_FIRST_CAPTURE) ||
             matchPAHStage(PAA::PAH_SECOND_CAPTURE) ||
@@ -349,13 +354,13 @@ void Align::calculateAlignTargetDiff()
     // Differential slewing: Target coords are new position coords
     if (Options::astrometryDifferentialSlewing())
     {
-        m_TargetDiffRA = (m_AlignCoord.ra().deltaAngle(m_DestinationCoord.ra())).Degrees() * 3600 *
+        m_TargetDiffRA = (mountSolution.ra().deltaAngle(m_DestinationCoord.ra())).Degrees() * 3600 *
                          cos(m_DestinationCoord.dec().radians());  // arcsec
-        m_TargetDiffDE = (m_AlignCoord.dec().deltaAngle(m_DestinationCoord.dec())).Degrees() * 3600;  // arcsec
-        m_TargetDiffAZ = (m_AlignCoord.az().deltaAngle(m_DestinationCoord.az())).Degrees() * 3600;  // arcsec
-        m_TargetDiffAL = (m_AlignCoord.alt().deltaAngle(m_DestinationCoord.alt())).Degrees() * 3600;  // arcsec
-        qCDebug(KSTARS_EKOS_ALIGN) << "Differential slew - Solution RA:" << m_AlignCoord.ra().toHMSString()
-                                   << " DE:" << m_AlignCoord.dec().toDMSString();
+        m_TargetDiffDE = (mountSolution.dec().deltaAngle(m_DestinationCoord.dec())).Degrees() * 3600;  // arcsec
+        m_TargetDiffAZ = (mountSolution.az().deltaAngle(m_DestinationCoord.az())).Degrees() * 3600;  // arcsec
+        m_TargetDiffAL = (mountSolution.alt().deltaAngle(m_DestinationCoord.alt())).Degrees() * 3600;  // arcsec
+        qCDebug(KSTARS_EKOS_ALIGN) << "Differential slew - Solution RA:" << mountSolution.ra().toHMSString()
+                                   << " DE:" << mountSolution.dec().toDMSString();
         qCDebug(KSTARS_EKOS_ALIGN) << "Differential slew - Destination RA:" << m_DestinationCoord.ra().toHMSString()
                                    << " DE:" << m_DestinationCoord.dec().toDMSString();
     }
