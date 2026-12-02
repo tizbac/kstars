@@ -13,6 +13,11 @@ TARGET_LINK_LIBRARIES( test_mountmodel_reorder ${TEST_LIBRARIES})
 ADD_TEST( NAME TestMountModelReorder COMMAND test_mountmodel_reorder )
 SET_TESTS_PROPERTIES( TestMountModelReorder PROPERTIES LABELS "stable")
 
+ADD_EXECUTABLE( test_pointingoffset test_pointingoffset.cpp )
+TARGET_LINK_LIBRARIES( test_pointingoffset ${TEST_LIBRARIES})
+ADD_TEST( NAME TestPointingOffset COMMAND test_pointingoffset )
+SET_TESTS_PROPERTIES( TestPointingOffset PROPERTIES LABELS "stable")
+
 ADD_EXECUTABLE( test_poleaxis test_poleaxis.cpp )
 TARGET_LINK_LIBRARIES( test_poleaxis ${TEST_LIBRARIES})
 ADD_TEST( NAME TestPoleAxis COMMAND test_poleaxis )
