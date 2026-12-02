@@ -336,6 +336,52 @@ class Align : public QWidget, public Ui::Align
         void SlewToTarget();
 
         /**
+         * @brief applyPointingOffset Coordinates the mount axis has to be commanded to so that the main telescope
+         * points at a plate solve solution, when the solver is on a different optical axis.
+         * @param coord The coordinates reported by the plate solver.
+         * @return The solution plus the configured pointing offset. Returns @a coord unchanged when the offset is
+         * disabled or zero.
+         */
+        SkyPoint applyPointingOffset(const SkyPoint &coord) const;
+
+        /**
+         * @brief Store a measured pointing offset and switch the option on.
+         * @param raArcsec Offset in RA, in arcseconds.
+         * @param decArcsec Offset in DE, in arcseconds.
+         */
+        void setPointingOffset(double raArcsec, double decArcsec);
+
+        /**
+         * @brief Measure the pointing offset as the difference between the mount's reported position and the last
+         * plate solve solution.
+         */
+        Q_INVOKABLE void slotMeasureOffsetFromMount();
+
+        /**
+         * @brief Capture and solve a second image without moving the mount, and set the pointing offset to the
+         * difference between the two solutions.
+         */
+        Q_INVOKABLE void slotMeasureOffsetFromSolve();
+
+        /**
+         * @brief Offset a coordinate by an RA/DE difference in arcseconds.
+         * @param coord The coordinate to shift.
+         * @param raArcsec Offset along RA, in arcseconds.
+         * @param decArcsec Offset along DE, in arcseconds.
+         * @return The shifted coordinate.
+         */
+        static SkyPoint offsetCoordinate(const SkyPoint &coord, double raArcsec, double decArcsec);
+
+        /**
+         * @brief Arcsecond difference between two coordinates, computed as (from - to).
+         * @param from The first coordinate.
+         * @param to The second coordinate.
+         * @param raArcsec Set to the RA difference in arcseconds.
+         * @param decArcsec Set to the DE difference in arcseconds.
+         */
+        static void coordinateOffset(const SkyPoint &from, const SkyPoint &to, double &raArcsec, double &decArcsec);
+
+        /**
          * @brief getStellarSolverProfiles
          * @return list of StellarSolver profile names
          */
@@ -948,6 +994,14 @@ class Align : public QWidget, public Ui::Align
         SkyPoint m_DestinationCoord;
         /// Current telescope coordinates
         SkyPoint m_TelescopeCoord;
+        /// Reference solution used by the two-solve pointing offset measurement
+        SkyPoint m_OffsetReference;
+        /// True while a capture and solve is running to measure the offset between two optical axes
+        bool m_measuringOffset { false };
+        /// GOTO mode saved while the offset measurement runs
+        GotoMode m_savedGotoMode { GOTO_NOTHING };
+        /// Set once a plate solve produced a usable solution
+        bool m_HaveSolution { false };
         /// Difference between solution and target coordinate
         double m_TargetDiffTotal { 1e6 };
         double m_TargetDiffRA { 1e6 };

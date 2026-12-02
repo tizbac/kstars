@@ -839,6 +839,8 @@ void Align::solverFinished(double orientation, double ra, double dec, double pix
     m_AlignCoord.apparentCoord(static_cast<long double>(J2000), KStars::Instance()->data()->ut().djd());
     m_AlignCoord.EquatorialToHorizontal(KStarsData::Instance()->lst(), KStarsData::Instance()->geo()->lat());
 
+    m_HaveSolution = true;
+
     if (!m_SolveFromFile)
     {
         pixScaleOut->setText(QString::number(pixscale, 'f', 2));
@@ -1076,6 +1078,21 @@ void Align::solverFinished(double orientation, double ra, double dec, double pix
     KSNotification::event(QLatin1String("AlignSuccessful"), i18n("Astrometry alignment completed successfully"),
                           KSNotification::Align);
 
+    if (m_measuringOffset)
+    {
+        m_measuringOffset = false;
+
+        double raArcsec, decArcsec;
+        coordinateOffset(m_OffsetReference, m_AlignCoord, raArcsec, decArcsec);
+        setPointingOffset(raArcsec, decArcsec);
+
+        appendLogText(i18n("Pointing offset measured from the two solutions: RA %1 arcsec, DE %2 arcsec. "
+                           "Solutions are now shifted by it before syncing or slewing.",
+                           QString::number(raArcsec, 'f', 1), QString::number(decArcsec, 'f', 1)));
+
+        setSolverAction(m_savedGotoMode);
+    }
+
     switch (m_CurrentGotoMode)
     {
         case GOTO_SYNC:
@@ -1160,6 +1177,14 @@ void Align::solverFinished(double orientation, double ra, double dec, double pix
 
 void Align::solverFailed()
 {
+    // A solve started to measure the offset between two optical axes may fail: put the GOTO mode back.
+    if (m_measuringOffset)
+    {
+        m_measuringOffset = false;
+        setSolverAction(m_savedGotoMode);
+        appendLogText(i18n("The offset measurement solve failed. The pointing offset was not changed."));
+    }
+
     // ALIGN_ABORTED here means the solve ended after stop(), or the polar alignment assistant gave up
     const bool afterAbort = state == ALIGN_ABORTED && !m_PahSolveFailed;
 

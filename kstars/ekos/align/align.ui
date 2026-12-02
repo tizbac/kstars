@@ -341,6 +341,108 @@
             </property>
            </widget>
           </item>
+          <item row="0" column="4" rowspan="2">
+           <layout class="QVBoxLayout" name="pointingOffsetLayout">
+            <item>
+             <widget class="QCheckBox" name="alignApplyPointingOffset">
+              <property name="toolTip">
+               <string>&lt;p&gt;Use this when the telescope that plate solves is not the one whose axis the mount points along: a finder or a secondary scope bolted next to the main telescope, for example.&lt;/p&gt;
+&lt;p&gt;A plate solve reports where the &lt;b&gt;solver&lt;/b&gt; is looking, not where the mount axis is pointing. When checked, Ekos adds the measured offset to the solution before it syncs or slews, so the main telescope ends up on the target instead of being off by the angle between the two optical axes.&lt;/p&gt;</string>
+              </property>
+              <property name="text">
+               <string>Pointing Offset</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <layout class="QGridLayout" name="pointingOffsetGrid">
+              <item row="0" column="0">
+               <widget class="QLabel" name="label_23">
+                <property name="text">
+                 <string>RA:</string>
+                </property>
+               </widget>
+              </item>
+              <item row="0" column="1">
+               <widget class="QDoubleSpinBox" name="alignPointingOffsetRA">
+                <property name="toolTip">
+                 <string>Offset to add to the solution RA, in arcseconds. Positive means the mount axis is ahead of the solver in RA.</string>
+                </property>
+                <property name="suffix">
+                 <string> arcsec</string>
+                </property>
+                <property name="decimals">
+                 <number>1</number>
+                </property>
+                <property name="minimum">
+                 <double>-36000.000000000000</double>
+                </property>
+                <property name="maximum">
+                 <double>36000.000000000000</double>
+                </property>
+                <property name="singleStep">
+                 <double>10.000000000000</double>
+                </property>
+               </widget>
+              </item>
+              <item row="1" column="0">
+               <widget class="QLabel" name="label_24">
+                <property name="text">
+                 <string>DE:</string>
+                </property>
+               </widget>
+              </item>
+              <item row="1" column="1">
+               <widget class="QDoubleSpinBox" name="alignPointingOffsetDE">
+                <property name="toolTip">
+                 <string>Offset to add to the solution DE, in arcseconds. Positive means the mount axis is above the solver in declination.</string>
+                </property>
+                <property name="suffix">
+                 <string> arcsec</string>
+                </property>
+                <property name="decimals">
+                 <number>1</number>
+                </property>
+                <property name="minimum">
+                 <double>-36000.000000000000</double>
+                </property>
+                <property name="maximum">
+                 <double>36000.000000000000</double>
+                </property>
+                <property name="singleStep">
+                 <double>10.000000000000</double>
+                </property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+            <item>
+             <layout class="QHBoxLayout" name="pointingOffsetButtons">
+              <item>
+               <widget class="QPushButton" name="measureOffsetMountB">
+                <property name="toolTip">
+                 <string>Measure the offset as the difference between the mount's current coordinates and the last plate solve solution. Solve an image first, then press this button.</string>
+                </property>
+                <property name="text">
+                 <string>Measure vs. Mount</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPushButton" name="measureOffsetSolveB">
+                <property name="toolTip">
+                 <string>&lt;p&gt;Measure the offset between two optical axes with two plate solves, without moving the mount.&lt;/p&gt;
+&lt;p&gt;Select the optical train of the telescope on the mount axis and press the button once, then select the optical train of the solver scope and press it again. The offset is the difference between the two solutions.&lt;/p&gt;</string>
+                </property>
+                <property name="text">
+                 <string>Measure vs. 2nd Solve</string>
+                </property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+           </layout>
+          </item>
          </layout>
         </widget>
        </item>
