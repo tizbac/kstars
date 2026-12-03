@@ -126,6 +126,17 @@ void FITSLabel::mouseReleaseEvent(QMouseEvent *e)
             Q_EMIT circleSelected(m_p1, m_p2);
     }
 
+    // Same as the drag mode above, but for views that draw the ROI with a plain left drag
+    // (the Focus module uses the select cursor). Emit once on release so that large images,
+    // which skip the live updates in mouseMoveEvent, still get the final rectangle.
+    if (view->isROIDragEnabled() && view->isSelectionRectShown()
+            && view->getCursorMode() != FITSView::dragCursor)
+    {
+        QRect roiRaw = roiRB->geometry();
+        Q_EMIT rectangleSelected(roiRaw.topLeft() / prevscale, roiRaw.bottomRight() / prevscale, true);
+        updatePersistentRoiLabel(roiRB->geometry());
+    }
+
 }
 
 void FITSLabel::leaveEvent(QEvent *e)
@@ -202,6 +213,22 @@ void FITSLabel::mouseMoveEvent(QMouseEvent *e)
                 Q_EMIT rectangleSelected(roiRaw.topLeft() / prevscale, roiRaw.bottomRight() / prevscale, true);
                 updatePersistentRoiLabel(roiRB->geometry());
             }
+        }
+    }
+
+    //Modules using the select cursor (e.g. the Focus module) do not pan, so they cannot draw the
+    //selection rectangle in dragCursor mode. Allow a plain left drag when the view asks for it.
+    if (e->buttons() & Qt::LeftButton && view->isROIDragEnabled() && view->isSelectionRectShown()
+            && view->getCursorMode() != FITSView::dragCursor)
+    {
+        roiRB->setGeometry(QRect(m_p1 * scale, QPoint(x, y)*scale).normalized());
+
+        QRect roiRaw = roiRB->geometry();
+        // Opting to update stats on the go is extremely laggy for large images, only update if small image
+        if(!view->isLargeImage())
+        {
+            Q_EMIT rectangleSelected(roiRaw.topLeft() / prevscale, roiRaw.bottomRight() / prevscale, true);
+            updatePersistentRoiLabel(roiRB->geometry());
         }
     }
 
