@@ -284,7 +284,7 @@ void KStars::slotINDIToolBar()
             if (a->isChecked())
                 attachINDIPanelTab();
             else if (GUIManager::hasInstance())
-                detachMainWindowTab(GUIManager::Instance());
+                closeMainWindowTab(GUIManager::Instance());
             return;
         }
 
@@ -781,7 +781,12 @@ void KStars::slotINDIPanel()
             showINDIPanel->setChecked(true);
 
         GUIManager::Instance()->updateStatus(false);
-        attachINDIPanelTab();
+
+        // updateStatus() unchecks the action and reports an error when no device is running.
+        // In that case there is nothing to embed, and attaching would only create an empty tab.
+        if (showINDIPanel != nullptr && showINDIPanel->isChecked())
+            attachINDIPanelTab();
+
         return;
     }
 

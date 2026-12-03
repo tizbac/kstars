@@ -989,9 +989,10 @@ class KStars : public KXmlGuiWindow
         void enableMainWindowTabs();
         void disableMainWindowTabs();
         bool mainWindowTabsEnabled() const;
-        void attachMainWindowTab(QWidget *widget, const QString &title, bool detachable = true);
+        void attachMainWindowTab(QWidget *widget, const QString &title, bool detachable = true, bool closeable = true);
         void activateMainWindowTab(QWidget *widget);
         void detachMainWindowTab(QWidget *widget);
+        void closeMainWindowTab(QWidget *widget);
 
 #ifdef HAVE_INDI
         void attachEkosTab();
