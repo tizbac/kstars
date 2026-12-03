@@ -26,6 +26,7 @@ class TestBahtinovCollimator : public QObject
         void testZeroError();
         void testSignedErrorMagnitude();
         void testDetectsSyntheticLines();
+        void testDetectsRealisticPattern();
         void testRejectsEmptyRegion();
         void testRejectsParallelOuterLines();
 };
@@ -86,6 +87,28 @@ void TestBahtinovCollimator::testDetectsSyntheticLines()
     QVERIFY2(result.valid, result.message.toStdString().c_str());
     QVERIFY(result.angles.size() == 3);
     QVERIFY(qAbs(qAbs(result.error) - 10.0) < 2.0);
+}
+
+void TestBahtinovCollimator::testDetectsRealisticPattern()
+{
+    const double pi = std::acos(-1.0);
+    const int size = 256;
+    cv::Mat img(size, size, CV_8UC1, cv::Scalar(0));
+
+    // A saturated star core, like a real Bahtinov frame.
+    cv::circle(img, cv::Point(size / 2, size / 2), 8, cv::Scalar(255), -1);
+
+    // The three diffraction lines of a Bahtinov mask. The middle line is the one
+    // whose angle lies between the other two, and it is displaced by 12 pixels.
+    drawBahtinovLine(img, 45.0 * pi / 180.0, 0.0);
+    drawBahtinovLine(img, 28.0 * pi / 180.0, 12.0);
+    drawBahtinovLine(img, 8.0 * pi / 180.0, 0.0);
+
+    auto result = Ekos::BahtinovCollimator::analyzeMat(img);
+
+    QVERIFY2(result.valid, result.message.toStdString().c_str());
+    QVERIFY(result.angles.size() == 3);
+    QVERIFY(qAbs(qAbs(result.error) - 12.0) < 3.0);
 }
 
 void TestBahtinovCollimator::testRejectsEmptyRegion()
