@@ -47,4 +47,13 @@ ADD_EXECUTABLE( testsolverbenchmark testsolverbenchmark.cpp )
 TARGET_LINK_LIBRARIES( testsolverbenchmark ${TEST_LIBRARIES})
 ADD_TEST( NAME SolverBenchmarkTest COMMAND testsolverbenchmark )
 SET_TESTS_PROPERTIES( SolverBenchmarkTest PROPERTIES LABELS "benchmark")
+
+ADD_EXECUTABLE( testfitsviewroi testfitsviewroi.cpp )
+TARGET_LINK_LIBRARIES( testfitsviewroi ${TEST_LIBRARIES})
+ADD_CUSTOM_COMMAND( TARGET testfitsviewroi POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy
+            ${CMAKE_CURRENT_SOURCE_DIR}/roi-selection.fits
+            ${CMAKE_CURRENT_BINARY_DIR}/roi-selection.fits)
+ADD_TEST( NAME FitsViewROITest COMMAND testfitsviewroi )
+SET_TESTS_PROPERTIES( FitsViewROITest PROPERTIES LABELS "stable")
 endif()

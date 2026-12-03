@@ -969,6 +969,16 @@ class Focus : public QWidget, public Ui::Focus
          */
         void syncTrackingBoxPosition();
 
+        /**
+         * @brief updateBahtinovError Analyze the selected Bahtinov ROI and update the focus error label.
+         */
+        void updateBahtinovError();
+
+        /**
+         * @brief setBahtinovROI Place a square Bahtinov ROI of @p size pixels centered at @p center.
+         */
+        void setBahtinovROI(const QPoint &center, int size);
+
         /** @internal Search for stars using the method currently configured, and return the consolidated HFR.
          * @param image_data is the FITS frame to work with.
          * @return the HFR of the star or field of stars in the frame, depending on the consolidation method, or -1 if it cannot be estimated.
