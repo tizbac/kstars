@@ -33,6 +33,7 @@
 #include "ekos/auxiliary/profilesettings.h"
 #include "ekos/auxiliary/opticaltrainsettings.h"
 #include "ekos/manager/meridianflipstate.h"
+#include "ekos/align/align.h"
 #include "ekos/align/polaralignmentassistant.h"
 #include "ekos/align/pushtoassistant.h"
 
@@ -1007,8 +1008,40 @@ bool Mount::slew(double RA, double DEC)
     qCDebug(KSTARS_EKOS_MOUNT) << "Initial HA " << initialHA() << ", flipDelayHrs " << mf_state->getFlipDelayHrs() <<
                                   "MFStatus " << MeridianFlipState::meridianFlipStatusString(mf_state->getMeridianFlipMountState());
 
+    // Auto center: after a long slew the mount's own coordinates are the least reliable, so hand
+    // the slew to the Align module, which captures and plate solves as soon as the mount finishes
+    // and trims the pointing until the target is within the accuracy threshold.
+    if (Options::autoCenter() &&
+            autoCenterRequired(telescopeCoord, *targetPosition, Options::autoCenterThreshold()))
+    {
+        Ekos::Align *align = Ekos::Manager::Instance()->alignModule();
+
+        if (align != nullptr && align->isReady() && align->status() != ALIGN_PROGRESS)
+        {
+            qCDebug(KSTARS_EKOS_MOUNT) << "Auto center: GOTO of "
+                                       << telescopeCoord.angularDistanceTo(targetPosition).Degrees()
+                                       << " degrees, plate solving the target after the slew";
+
+            align->setSolverAction(Align::GOTO_SLEW);
+            align->setTargetCoords(targetPosition->ra0().Hours(), targetPosition->dec0().Degrees());
+            align->Slew();
+            return true;
+        }
+
+        qCWarning(KSTARS_EKOS_MOUNT) << "Auto center requested but the Align module has no CCD connected.";
+    }
+
     // start the slew
     return(m_Mount->Slew(targetPosition));
+}
+
+bool Mount::autoCenterRequired(const SkyPoint &current, const SkyPoint &target, double thresholdDegrees)
+{
+    // Without a reported position there is nothing to compare the target with.
+    if (!current.isValid())
+        return false;
+
+    return current.angularDistanceTo(&target).Degrees() > thresholdDegrees;
 }
 
 

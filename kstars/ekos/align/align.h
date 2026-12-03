@@ -394,6 +394,15 @@ class Align : public QWidget, public Ui::Align
          */
         QStringList getStellarSolverProfiles();
 
+        /**
+         * @brief isReady Check whether the Align module has the devices needed to capture and solve an image.
+         * @return true if a mount and a camera are connected.
+         */
+        bool isReady() const
+        {
+            return m_Mount != nullptr && m_Camera != nullptr;
+        }
+
         GotoMode currentGOTOMode() const
         {
             return m_CurrentGotoMode;
