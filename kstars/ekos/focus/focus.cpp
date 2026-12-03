@@ -5,6 +5,7 @@
 */
 
 #include "adaptivefocus.h"
+#include "bahtinovcollimator.h"
 #include "focusadvisor.h"
 #include "focusadaptor.h"
 #include "focusalgorithms.h"
@@ -2376,6 +2377,23 @@ void Focus::processData(const QSharedPointer<FITSData> &data)
         m_DarkProcessor->denoise(OpticalTrainManager::Instance()->id(opticalTrainCombo->currentText()),
                                  targetChip, m_ImageData, focusExposure->value(), offsetX, offsetY);
         return;
+    }
+
+    if (m_BahtinovCollimator != nullptr && bahtinovRealtime->isChecked() && !m_ImageData.isNull())
+    {
+        QRect roi;
+
+        if (m_FocusView->isSelectionRectShown())
+            roi = m_FocusView->getSelectionRegion();
+        else if (m_FocusView->isTrackingBoxEnabled())
+            roi = m_FocusView->getTrackingBox();
+
+        const auto result = m_BahtinovCollimator->analyze(m_ImageData, roi);
+
+        if (result.valid)
+            bahtinovErrorLabel->setText(result.message);
+        else
+            bahtinovErrorLabel->setText(i18n("Bahtinov Collimator: %1", result.message));
     }
 
     setCaptureComplete();
@@ -6816,6 +6834,25 @@ void Focus::initConnections()
         Q_EMIT inSequenceAF(enabled, opticalTrain());
     });
 
+    connect(bahtinovSelectROIB, &QPushButton::clicked, this, [this]()
+    {
+        if (m_FocusView == nullptr || m_ImageData.isNull())
+            return;
+
+        const int size = bahtinovROIWidth->value();
+
+        if (!m_FocusView->isSelectionRectShown())
+            m_FocusView->toggleSelectionMode();
+
+        m_FocusView->setCursorMode(FITSView::selectCursor);
+
+        QPoint center = m_FocusView->isTrackingBoxEnabled() ? m_FocusView->getTrackingBox().center()
+                        : QPoint(m_ImageData->width() / 2, m_ImageData->height() / 2);
+
+        m_FocusView->processRectangle(QPoint(center.x() - size / 2, center.y() - size / 2),
+                                      QPoint(center.x() + size / 2, center.y() + size / 2), true);
+    });
+
     // Update the focuser star detection if the detection algorithm selection changes.
     connect(m_OpsFocusProcess->focusDetection, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [&](int index)
     {
@@ -7998,6 +8035,9 @@ void Focus::initHelperObjects()
 
     // Focus Advisor
     focusAdvisor.reset(new FocusAdvisor(this));
+
+    // Bahtinov Collimator
+    m_BahtinovCollimator = new BahtinovCollimator(this);
 }
 
 QVariantMap Focus::getAllSettings() const
