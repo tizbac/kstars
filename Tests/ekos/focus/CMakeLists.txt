@@ -25,3 +25,8 @@ ADD_EXECUTABLE( testfocustilt testfocustilt.cpp )
 TARGET_LINK_LIBRARIES( testfocustilt ${TEST_LIBRARIES})
 ADD_TEST( NAME FocusTiltTest COMMAND testfocustilt )
 SET_TESTS_PROPERTIES( FocusTiltTest PROPERTIES LABELS "stable")
+
+ADD_EXECUTABLE( test_bahtinovcollimator test_bahtinovcollimator.cpp )
+TARGET_LINK_LIBRARIES( test_bahtinovcollimator ${TEST_LIBRARIES})
+ADD_TEST( NAME BahtinovCollimatorTest COMMAND test_bahtinovcollimator )
+SET_TESTS_PROPERTIES( BahtinovCollimatorTest PROPERTIES LABELS "stable")

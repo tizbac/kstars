@@ -46,6 +46,7 @@ class FocusBlurriness;
 class PolynomialFit;
 class AdaptiveFocus;
 class FocusAdvisor;
+class BahtinovCollimator;
 class StellarSolverProfileEditor;
 class DiagnosisManager;
 
@@ -1396,6 +1397,9 @@ class Focus : public QWidget, public Ui::Focus
 
         /// Focus Frame
         QSharedPointer<FocusFITSView> m_FocusView;
+
+        /// Bahtinov Collimator tool
+        BahtinovCollimator *m_BahtinovCollimator { nullptr };
 
         /// Star Select Timer
         QTimer waitStarSelectTimer;
