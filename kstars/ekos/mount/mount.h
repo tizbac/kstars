@@ -236,6 +236,15 @@ class Mount : public QWidget, public Ui::Mount
              */
         Q_INVOKABLE Q_SCRIPTABLE bool slew(double RA, double DEC);
 
+        /**
+         * @brief autoCenterRequired Decide whether a GOTO is large enough to be worth a plate solve.
+         * @param current The coordinates the mount is reporting right now.
+         * @param target The GOTO target.
+         * @param thresholdDegrees The configured Auto Center threshold.
+         * @return true when the angular separation between the two coordinates exceeds the threshold.
+         */
+        static bool autoCenterRequired(const SkyPoint &current, const SkyPoint &target, double thresholdDegrees);
+
         /** DBUS interface function.
              * Slew the mount to the target. Target name must be valid in KStars.
              * @param target name
