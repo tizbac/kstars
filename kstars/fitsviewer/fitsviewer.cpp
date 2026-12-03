@@ -441,9 +441,21 @@ bool FITSViewer::eventFilter(QObject *watched, QEvent *event)
     return KXmlGuiWindow::eventFilter(watched, event);
 }
 
-void FITSViewer::closeEvent(QCloseEvent * /*event*/)
+void FITSViewer::closeEvent(QCloseEvent *event)
 {
     KStars *ks = KStars::Instance();
+
+    if (property("embeddedInMainWindow").toBool())
+    {
+        // Closing an embedded viewer removes it from the main window tabs. The
+        // Live Stacker must not quit KStars when it is only a tab.
+        if (ks)
+            ks->detachMainWindowTab(this);
+
+        event->ignore();
+        hide();
+        return;
+    }
 
     if (qgetenv("KDE_FULL_SESSION") != "true")
     {
@@ -473,6 +485,9 @@ void FITSViewer::closeEvent(QCloseEvent * /*event*/)
 
 void FITSViewer::hideEvent(QHideEvent * /*event*/)
 {
+    if (property("embeddedInMainWindow").toBool())
+        return;
+
     if (qgetenv("KDE_FULL_SESSION") != "true")
         Options::setFITSWindowGeometry(QString::fromLatin1(saveGeometry().toBase64()));
 
@@ -493,6 +508,9 @@ void FITSViewer::hideEvent(QHideEvent * /*event*/)
 
 void FITSViewer::showEvent(QShowEvent * /*event*/)
 {
+    if (property("embeddedInMainWindow").toBool())
+        return;
+
     QAction *a = KStars::Instance()->actionCollection()->action("show_fits_viewer");
     if (a)
     {

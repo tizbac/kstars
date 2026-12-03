@@ -17,6 +17,7 @@
 #include <QtDBus/QDBusVariant>
 #ifdef HAVE_CFITSIO
 #include <QPointer>
+#include <QSharedPointer>
 #endif
 #include <QProcess>
 
@@ -79,6 +80,8 @@ class PushToAssistant;
 #ifdef HAVE_CFITSIO
 class FITSViewer;
 #endif
+
+class MainWindowTabManager;
 
 /**
  *@class KStars
@@ -841,6 +844,9 @@ class KStars : public KXmlGuiWindow
         /** Open live stacking directory */
         void slotStack();
 
+        /** action slot: toggle the optional tabbed main window */
+        void slotMainWindowTabs();
+
         /** Action slot to save the sky image to a file.*/
         void slotExportImage();
 
@@ -979,6 +985,25 @@ class KStars : public KXmlGuiWindow
         void closeEvent(QCloseEvent *event) override;
 
     public:
+        /** Enable or disable the optional tabbed main window. */
+        void enableMainWindowTabs();
+        void disableMainWindowTabs();
+        bool mainWindowTabsEnabled() const;
+        void attachMainWindowTab(QWidget *widget, const QString &title, bool detachable = true);
+        void activateMainWindowTab(QWidget *widget);
+        void detachMainWindowTab(QWidget *widget);
+
+#ifdef HAVE_INDI
+        void attachEkosTab();
+        void attachINDIPanelTab();
+#endif
+
+#ifdef HAVE_CFITSIO
+        void attachFITSViewerTab(const QSharedPointer<FITSViewer> &viewer);
+        void ensureLiveStackerTab();
+#endif
+
+    public:
         /** Check if the KStars main window is shown */
         bool isGUIReady()
         {
@@ -1015,6 +1040,7 @@ class KStars : public KXmlGuiWindow
 
         KStarsData *m_KStarsData { nullptr };
         SkyMap *m_SkyMap { nullptr };
+        MainWindowTabManager *m_mainTabs { nullptr };
 
         // Widgets
         TimeStepBox *m_TimeStepBox { nullptr };
@@ -1038,6 +1064,7 @@ class KStars : public KXmlGuiWindow
 #ifdef HAVE_CFITSIO
         QSharedPointer<FITSViewer> m_GenericFITSViewer;
         QList<QSharedPointer<FITSViewer >> m_FITSViewers;
+        QSharedPointer<FITSViewer> m_LiveStackerViewer;
 #endif
 
 #ifdef HAVE_INDI

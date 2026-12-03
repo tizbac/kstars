@@ -288,6 +288,11 @@ void KStars::initActions()
     action = actionCollection()->addAction(KStandardAction::FullScreen, this, SLOT(slotFullScreen()));
     action->setIcon(QIcon::fromTheme("view-fullscreen"));
 
+    ka = actionCollection()->add<KToggleAction>("main_window_tabs", this, SLOT(slotMainWindowTabs()))
+         << i18nc("Toggle the tabbed main window", "Main Window &Tabs")
+         << ToolTip(i18n("Show Sky Map, Ekos and the INDI Control Panel as tabs in the main window"));
+    ka->setChecked(Options::mainWindowTabs());
+
     actionCollection()->addAction("coordsys", this, SLOT(slotCoordSys()))
             << (Options::useAltAz() ? i18n("Switch to Star Globe View (Equatorial &Coordinates)") :
                 i18n("Switch to Horizontal View (Horizontal &Coordinates)"))
@@ -1109,6 +1114,9 @@ void KStars::buildGUI()
     // Setup GUI from the settings file
     // UI tests provide the default settings file from the resources explicitly file to render UI properly
     setupGUI(StandardWindowOptions(Default), m_KStarsUIResource);
+
+    if (Options::mainWindowTabs())
+        enableMainWindowTabs();
 
     //get focus of keyboard and mouse actions (for example zoom in with +)
     map()->QWidget::setFocus();

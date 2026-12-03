@@ -36,6 +36,11 @@ class GUIManager : public QWidget
     public:
         static GUIManager *Instance();
         static void release();
+        /** @return true if the INDI Control Panel has already been created. */
+        static bool hasInstance()
+        {
+            return _GUIManager != nullptr;
+        }
 
         void updateStatus(bool toggle_behavior);
 
