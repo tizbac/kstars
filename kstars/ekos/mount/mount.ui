@@ -399,6 +399,58 @@
             </property>
            </widget>
           </item>
+          <item>
+           <widget class="QGroupBox" name="autoCenterGroup">
+            <property name="title">
+             <string>Auto Center</string>
+            </property>
+            <layout class="QHBoxLayout" name="autoCenterLayout">
+             <item>
+              <widget class="QCheckBox" name="autoCenter">
+               <property name="toolTip">
+                <string>&lt;p&gt;When a GOTO moves the mount by more than the threshold below, Ekos plate solves the new field and trims the pointing afterwards. Useful for mounts whose pointing drifts after a long slew, and for a telescope that is not on the mount axis (see the Pointing Offset in the Align tab).&lt;/p&gt;
+&lt;p&gt;The slew is commanded by the Align module, so it is followed by a capture and a solve, and the mount is corrected until the target is within the accuracy threshold.&lt;/p&gt;</string>
+               </property>
+               <property name="text">
+                <string>Plate solve after a large GOTO</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QLabel" name="autoCenterThresholdLabel">
+               <property name="text">
+                <string>When more than:</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QDoubleSpinBox" name="autoCenterThreshold">
+               <property name="toolTip">
+                <string>Minimum angular distance, in degrees, between the current mount position and the GOTO target before the field is plate solved and re-centred.</string>
+               </property>
+               <property name="suffix">
+                <string> deg</string>
+               </property>
+               <property name="decimals">
+                <number>1</number>
+               </property>
+               <property name="minimum">
+                <double>0.100000000000</double>
+               </property>
+               <property name="maximum">
+                <double>30.000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>0.500000000000</double>
+               </property>
+               <property name="value">
+                <double>1.000000000000</double>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
          </layout>
         </widget>
        </item>
