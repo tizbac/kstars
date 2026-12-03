@@ -2154,6 +2154,15 @@
          <label>Reverse the direction of up and down buttons in mount control.</label>
          <default>false</default>
       </entry>
+      <entry name="AutoCenter" type="Bool">
+         <label>Plate solve and re-centre after a GOTO larger than the Auto Center threshold.</label>
+         <whatsthis>When checked, a GOTO that moves the mount by more than the threshold below is followed by a capture and a plate solve, and the pointing is trimmed until the target is within the accuracy threshold.</whatsthis>
+         <default>false</default>
+      </entry>
+      <entry name="AutoCenterThreshold" type="Double">
+         <label>Minimum GOTO magnitude, in degrees, that triggers an auto center plate solve.</label>
+         <default>1.0</default>
+      </entry>
       <entry name="ParkEveryDay" type="Bool">
          <label>Automatically start parking timer on startup.</label>
          <default>false</default>
