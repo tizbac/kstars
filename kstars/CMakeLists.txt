@@ -1067,6 +1067,8 @@ SET(kstars_extra_kstars_SRCS
     kstarsactions.cpp
     kstarsinit.cpp
     kstars.cpp
+    mainwindowtabmanager.cpp
+    mainwindowtabs.cpp
     kstarssplash.cpp
     skymap.cpp
     skymapdrawabstract.cpp
