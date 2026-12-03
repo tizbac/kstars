@@ -79,6 +79,50 @@ void TestMainWindowTabManager::testDetachReturnsIndependentWindow()
     QVERIFY(!manager.detachTab(&skyMap));
 }
 
+void TestMainWindowTabManager::testCloseTabHidesTool()
+{
+    MainWindowTabManager manager;
+    manager.enable();
+
+    QWidget skyMap;
+    QWidget ekos;
+
+    manager.addTab(&skyMap, "Sky Map", false, false);
+    manager.addTab(&ekos, "Ekos", true, true);
+
+    QVERIFY(manager.closeTab(&ekos));
+    QVERIFY(!manager.hasTab(&ekos));
+    QVERIFY(manager.tabWidget()->count() == 1);
+    QVERIFY(ekos.parent() == nullptr);
+    QVERIFY(!ekos.isVisible());
+    QVERIFY(ekos.property("embeddedInMainWindow").toBool() == false);
+
+    // The Sky Map page is not closeable.
+    QVERIFY(!manager.closeTab(&skyMap));
+}
+
+void TestMainWindowTabManager::testEmbeddedToolsAreNotTopLevelWindows()
+{
+    MainWindowTabManager manager;
+    manager.enable();
+
+    // The INDI Control Panel, Ekos and the FITS Viewer are created as top level widgets.
+    QWidget container;
+    QWidget indiPanel(&container, Qt::Window);
+    indiPanel.setWindowTitle("INDI Control Panel");
+
+    manager.addTab(&indiPanel, "INDI Control Panel", true, true);
+
+    // Embedded tools must become plain pages, otherwise Qt pops them out as separate windows.
+    QVERIFY(!(indiPanel.windowFlags() & Qt::Window));
+    QVERIFY(indiPanel.parent() != nullptr);
+
+    // Detaching gives the tool back its own window.
+    QVERIFY(manager.detachTab(&indiPanel));
+    QVERIFY(indiPanel.windowFlags() & Qt::Window);
+    QVERIFY(indiPanel.parent() == nullptr);
+}
+
 void TestMainWindowTabManager::testDisableDetachesAllTools()
 {
     MainWindowTabManager manager;

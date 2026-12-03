@@ -9,7 +9,6 @@
 #include <QList>
 #include <QObject>
 #include <QPointer>
-#include <QPushButton>
 #include <QTabWidget>
 #include <QWidget>
 
@@ -18,9 +17,8 @@
  * @short Helper that turns the KStars central widget into a tabbed container.
  *
  * The manager keeps ordinary top-level tools (Ekos, the INDI Control Panel, FITS
- * Viewer, Live Stacker) embedded as pages. Each detachable page carries a small
- * button that returns the tool to an independent window, exactly as before the
- * tabbed mode was enabled.
+ * Viewer, Live Stacker) embedded as pages. Detachable and closeable tabs expose
+ * those actions through a right-click context menu on the tab itself.
  */
 class MainWindowTabManager : public QObject
 {
@@ -38,10 +36,11 @@ class MainWindowTabManager : public QObject
         void enable();
         void disable();
 
-        int addTab(QWidget *widget, const QString &title, bool detachable = true);
+        int addTab(QWidget *widget, const QString &title, bool detachable = true, bool closeable = true);
         bool hasTab(QWidget *widget) const;
         bool activateTab(QWidget *widget);
         bool detachTab(QWidget *widget);
+        bool closeTab(QWidget *widget);
 
         QTabWidget *tabWidget() const
         {
@@ -53,11 +52,15 @@ class MainWindowTabManager : public QObject
         {
             QPointer<QWidget> widget;
             QPointer<QWidget> page;
-            QPointer<QPushButton> detachButton;
+            Qt::WindowFlags originalFlags { Qt::Widget };
+            bool detachable { true };
+            bool closeable { true };
         };
 
         Page *findPage(QWidget *widget);
         const Page *findPage(QWidget *widget) const;
+        const Page *findPageByIndex(int index) const;
+        void showTabContextMenu(int index, const QPoint &globalPos);
 
         QTabWidget *m_tabs { nullptr };
         QList<Page> m_pages;
