@@ -2380,24 +2380,54 @@ void Focus::processData(const QSharedPointer<FITSData> &data)
     }
 
     if (m_BahtinovCollimator != nullptr && bahtinovRealtime->isChecked() && !m_ImageData.isNull())
-    {
-        QRect roi;
-
-        if (m_FocusView->isSelectionRectShown())
-            roi = m_FocusView->getSelectionRegion();
-        else if (m_FocusView->isTrackingBoxEnabled())
-            roi = m_FocusView->getTrackingBox();
-
-        const auto result = m_BahtinovCollimator->analyze(m_ImageData, roi);
-
-        if (result.valid)
-            bahtinovErrorLabel->setText(result.message);
-        else
-            bahtinovErrorLabel->setText(i18n("Bahtinov Collimator: %1", result.message));
-    }
+        updateBahtinovError();
 
     setCaptureComplete();
     resetButtons();
+}
+
+void Focus::updateBahtinovError()
+{
+    if (m_BahtinovCollimator == nullptr || m_FocusView == nullptr || m_ImageData.isNull())
+        return;
+
+    QRect roi;
+
+    if (m_FocusView->isSelectionRectShown())
+        roi = m_FocusView->getSelectionRegion();
+    else if (m_FocusView->isTrackingBoxEnabled())
+        roi = m_FocusView->getTrackingBox();
+
+    const auto result = m_BahtinovCollimator->analyze(m_ImageData, roi);
+
+    if (result.valid)
+        bahtinovErrorLabel->setText(result.message);
+    else
+        bahtinovErrorLabel->setText(i18n("Bahtinov Collimator: %1", result.message));
+}
+
+void Focus::setBahtinovROI(const QPoint &center, int size)
+{
+    if (m_FocusView == nullptr || m_ImageData.isNull())
+        return;
+
+    const int half = qMax(1, size) / 2;
+    const int width = m_ImageData->width();
+    const int height = m_ImageData->height();
+
+    QPoint topLeft(center.x() - half, center.y() - half);
+    QPoint botRight(center.x() + half, center.y() + half);
+
+    topLeft.setX(qMax(1, topLeft.x()));
+    topLeft.setY(qMax(1, topLeft.y()));
+    botRight.setX(qMin(width, botRight.x()));
+    botRight.setY(qMin(height, botRight.y()));
+
+    // processRectangle() only updates the ROI buffer, so move the rubber band explicitly.
+    Q_EMIT m_FocusView->setRubberBand(QRect(topLeft, botRight));
+    m_FocusView->processRectangle(topLeft, botRight, true);
+
+    updateBahtinovError();
 }
 
 void Focus::starDetectionFinished()
@@ -6837,20 +6867,22 @@ void Focus::initConnections()
     connect(bahtinovSelectROIB, &QPushButton::clicked, this, [this]()
     {
         if (m_FocusView == nullptr || m_ImageData.isNull())
+        {
+            bahtinovErrorLabel->setText(i18n("Capture a focus image before selecting the Bahtinov ROI."));
             return;
-
-        const int size = bahtinovROIWidth->value();
+        }
 
         if (!m_FocusView->isSelectionRectShown())
             m_FocusView->toggleSelectionMode();
 
-        m_FocusView->setCursorMode(FITSView::selectCursor);
+        // The focus view uses the select cursor, so it cannot draw the ROI in the usual
+        // drag mode. Let it draw the rectangle with a plain left drag instead.
+        m_FocusView->setROIDragEnabled(true);
 
-        QPoint center = m_FocusView->isTrackingBoxEnabled() ? m_FocusView->getTrackingBox().center()
-                        : QPoint(m_ImageData->width() / 2, m_ImageData->height() / 2);
+        const QPoint center = m_FocusView->isTrackingBoxEnabled() ? m_FocusView->getTrackingBox().center()
+                              : QPoint(m_ImageData->width() / 2, m_ImageData->height() / 2);
 
-        m_FocusView->processRectangle(QPoint(center.x() - size / 2, center.y() - size / 2),
-                                      QPoint(center.x() + size / 2, center.y() + size / 2), true);
+        setBahtinovROI(center, bahtinovROIWidth->value());
     });
 
     // Update the focuser star detection if the detection algorithm selection changes.
@@ -8038,6 +8070,14 @@ void Focus::initHelperObjects()
 
     // Bahtinov Collimator
     m_BahtinovCollimator = new BahtinovCollimator(this);
+
+    if (m_FocusView != nullptr)
+    {
+        connect(m_FocusView.get(), &FITSView::rectangleUpdated, this, [this](const QRect &)
+        {
+            updateBahtinovError();
+        });
+    }
 }
 
 QVariantMap Focus::getAllSettings() const

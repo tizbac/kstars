@@ -212,6 +212,22 @@ class FITSView : public QScrollArea
         void setCursorMode(CursorMode mode);
         void updateMouseCursor();
 
+        /**
+         * @brief Allow drawing the selection rectangle with a left mouse drag.
+         *
+         * The selection rectangle is normally drawn in @c dragCursor mode. Modules such as
+         * Focus use the @c selectCursor, so they cannot draw a ROI unless this flag is set.
+         */
+        void setROIDragEnabled(bool enable)
+        {
+            m_ROIDragEnabled = enable;
+        }
+
+        bool isROIDragEnabled() const
+        {
+            return m_ROIDragEnabled;
+        }
+
         // Zoom related
         void cleanUpZoom(QPoint viewCenter = QPoint());
         QPoint getImagePoint(QPoint viewPortPoint);
@@ -498,6 +514,7 @@ class FITSView : public QScrollArea
         QSharedPointer<ImageMask> m_ImageMask;
 
         CursorMode cursorMode { selectCursor };
+        bool m_ROIDragEnabled { false };
         bool zooming { false };
         int zoomTime { 0 };
         QPoint zoomLocation;
