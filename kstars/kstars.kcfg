@@ -101,6 +101,15 @@
          <label>Display CCD sensor angular size on the sky map?</label>
          <default>true</default>
       </entry>
+      <entry name="MainWindowTabs" type="Bool">
+         <label>Use tabs in the main window for Sky Map, Ekos and the INDI Control Panel.</label>
+         <whatsthis>When enabled, the main window shows the Sky Map, Ekos and the INDI Control Panel as tabs. Detachable tabs can be returned to independent windows.</whatsthis>
+         <default>false</default>
+      </entry>
+      <entry name="MainWindowTabsFITSViewer" type="Bool">
+         <label>Show the FITS Viewer as a tab when the main window is tabbed.</label>
+         <default>false</default>
+      </entry>
       <entry name="WindowWidth" type="UInt">
          <label>Width of main window, in pixels</label>
          <default>1024</default>

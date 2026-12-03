@@ -142,6 +142,9 @@ void GUIManager::closeEvent(QCloseEvent * /*event*/)
 
 void GUIManager::hideEvent(QHideEvent * /*event*/)
 {
+    if (property("embeddedInMainWindow").toBool())
+        return;
+
     if (qgetenv("KDE_FULL_SESSION") != "true")
         Options::setINDIWindowGeometry(QString::fromLatin1(saveGeometry().toBase64()));
 
@@ -156,6 +159,9 @@ void GUIManager::hideEvent(QHideEvent * /*event*/)
 
 void GUIManager::showEvent(QShowEvent * /*event*/)
 {
+    if (property("embeddedInMainWindow").toBool())
+        return;
+
     QAction *a = KStars::Instance()->actionCollection()->action("show_control_panel");
     a->setChecked(true);
 }
