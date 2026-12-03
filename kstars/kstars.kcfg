@@ -2511,6 +2511,14 @@
          <whatsthis>Set box size to select a focus star.</whatsthis>
          <default>64</default>
       </entry>
+      <entry name="bahtinovRealtime" type="Bool">
+         <label>Update the Bahtinov Collimator focus error after every focus frame.</label>
+         <default>false</default>
+      </entry>
+      <entry name="bahtinovROIWidth" type="UInt">
+         <label>Width of the Bahtinov Collimator region of interest, in pixels.</label>
+         <default>128</default>
+      </entry>
       <entry name="FocusUseFullField" type="Bool">
          <label>Measure average HFR from all stars combined in a full frame. This method defaults to the Centroid detection, but can use SEP detection too. Its performance decreases as the number of stars increases.</label>
          <default>true</default>

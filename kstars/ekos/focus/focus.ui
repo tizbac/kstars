@@ -940,6 +940,61 @@
         </widget>
        </item>
        <item>
+        <widget class="QGroupBox" name="bahtinovGroup">
+         <property name="title">
+          <string>Bahtinov Collimator</string>
+         </property>
+         <property name="toolTip">
+          <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Realtime focus error from a Bahtinov mask diffraction pattern.&lt;/p&gt;&lt;p&gt;Algorithm adapted from SkyCal / Bahtinov-Collimator by Chris Dowd.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+         </property>
+         <layout class="QGridLayout" name="bahtinovLayout">
+          <item row="0" column="0">
+           <widget class="QCheckBox" name="bahtinovRealtime">
+            <property name="toolTip">
+             <string>Update the Bahtinov focus error after every captured focus frame.</string>
+            </property>
+            <property name="text">
+             <string>Realtime</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QPushButton" name="bahtinovSelectROIB">
+            <property name="toolTip">
+             <string>Select a region of interest in the focus image. Drag a rectangle around the Bahtinov star.</string>
+            </property>
+            <property name="text">
+             <string>Select ROI</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="2">
+           <widget class="QSpinBox" name="bahtinovROIWidth">
+            <property name="toolTip">
+             <string>Width of the square region of interest used by the Bahtinov detector.</string>
+            </property>
+            <property name="minimum">
+             <number>32</number>
+            </property>
+            <property name="maximum">
+             <number>1024</number>
+            </property>
+            <property name="value">
+             <number>128</number>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="0" colspan="3">
+           <widget class="QLabel" name="bahtinovErrorLabel">
+            <property name="text">
+             <string>Focus error: --</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
         <spacer name="verticalSpacer">
          <property name="orientation">
           <enum>Qt::Vertical</enum>
