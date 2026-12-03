@@ -57,22 +57,22 @@ void KStars::enableMainWindowTabs()
     m_mainTabs->enable();
 
     if (m_SkyMap != nullptr)
-        m_mainTabs->addTab(m_SkyMap, i18nc("@title:tab", "Sky Map"), false);
+        m_mainTabs->addTab(m_SkyMap, i18nc("@title:tab", "Sky Map"), false, false);
 
 #ifdef HAVE_INDI
-    if (Ekos::Manager::hasInstance())
-        attachEkosTab();
-
-    if (GUIManager::hasInstance())
+    if (GUIManager::hasInstance() && GUIManager::Instance()->isVisible())
         attachINDIPanelTab();
+
+    if (Ekos::Manager::hasInstance() && Ekos::Manager::Instance()->isVisible())
+        attachEkosTab();
 #endif
 
 #ifdef HAVE_CFITSIO
     if (Options::mainWindowTabsFITSViewer() && !m_GenericFITSViewer.isNull())
         attachFITSViewerTab(m_GenericFITSViewer);
 
-    if (!Options::liveStackerOwnProcess())
-        ensureLiveStackerTab();
+    if (!Options::liveStackerOwnProcess() && !m_LiveStackerViewer.isNull())
+        attachMainWindowTab(m_LiveStackerViewer.get(), i18nc("@title:tab", "Live Stacker"));
 #endif
 
     setCentralWidget(m_mainTabs->tabWidget());
@@ -96,12 +96,12 @@ void KStars::disableMainWindowTabs()
         m_SkyMap->QWidget::setFocus();
 }
 
-void KStars::attachMainWindowTab(QWidget *widget, const QString &title, bool detachable)
+void KStars::attachMainWindowTab(QWidget *widget, const QString &title, bool detachable, bool closeable)
 {
     if (!mainWindowTabsEnabled() || widget == nullptr)
         return;
 
-    m_mainTabs->addTab(widget, title, detachable);
+    m_mainTabs->addTab(widget, title, detachable, closeable);
 }
 
 void KStars::activateMainWindowTab(QWidget *widget)
@@ -126,6 +126,26 @@ void KStars::detachMainWindowTab(QWidget *widget)
     m_mainTabs->detachTab(widget);
 }
 
+void KStars::closeMainWindowTab(QWidget *widget)
+{
+    if (!mainWindowTabsEnabled() || widget == nullptr)
+        return;
+
+    m_mainTabs->closeTab(widget);
+
+#ifdef HAVE_INDI
+    // Closing the INDI Control Panel tab must release the toolbar toggle as well,
+    // otherwise it stays pressed with no tab to show.
+    if (GUIManager::hasInstance() && widget == GUIManager::Instance())
+    {
+        QAction *showINDIPanel = actionCollection()->action("show_control_panel");
+
+        if (showINDIPanel != nullptr)
+            showINDIPanel->setChecked(false);
+    }
+#endif
+}
+
 #ifdef HAVE_INDI
 void KStars::attachEkosTab()
 {
@@ -143,7 +163,7 @@ void KStars::attachEkosTab()
 
 void KStars::attachINDIPanelTab()
 {
-    if (!mainWindowTabsEnabled() || !GUIManager::hasInstance())
+    if (!mainWindowTabsEnabled())
         return;
 
     GUIManager *panel = GUIManager::Instance();

@@ -25,6 +25,12 @@ class TestMainWindowTabManager : public QObject
         /** @brief Detaching a tab returns the tool to an independent window */
         void testDetachReturnsIndependentWindow();
 
+        /** @brief Closing a closeable tab removes the tab and hides the tool */
+        void testCloseTabHidesTool();
+
+        /** @brief Top level tools are embedded as pages and restored when detached */
+        void testEmbeddedToolsAreNotTopLevelWindows();
+
         /** @brief Disabling tab mode detaches every embedded tool */
         void testDisableDetachesAllTools();
 };
