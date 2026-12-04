@@ -283,8 +283,17 @@ void KStars::slotINDIToolBar()
         {
             if (a->isChecked())
                 attachINDIPanelTab();
-            else if (GUIManager::hasInstance())
+            else if (GUIManager::hasInstance() && GUIManager::Instance()->isVisible())
                 closeMainWindowTab(GUIManager::Instance());
+            else
+            {
+                // The toggle is left checked when the panel is created (Options::showINDIwindowInitially)
+                // even though nothing is on screen yet, so the first click has to show the panel
+                // rather than "hide" a panel that was never shown.
+                a->setChecked(true);
+                attachINDIPanelTab();
+            }
+
             return;
         }
 
