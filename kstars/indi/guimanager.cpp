@@ -213,13 +213,18 @@ void GUIManager::updateStatus(bool toggle_behavior)
     if (toggle_behavior)
         showINDIPanel->setChecked(! showINDIPanel->isChecked());
 
-    // When the caller only wants the enabled state refreshed (tabbed main window mode),
-    // it embeds the panel itself and must not flash it as a top-level window first.
-    if (!toggle_behavior)
-        return;
-
     if (showINDIPanel->isChecked())
     {
+        KStars *ks = KStars::Instance();
+
+        // In the tabbed main window the panel belongs to the main window instead of popping
+        // out as an independent window.
+        if (ks != nullptr && ks->mainWindowTabsEnabled())
+        {
+            ks->attachINDIPanelTab();
+            return;
+        }
+
         raise();
         activateWindow();
         showNormal();
