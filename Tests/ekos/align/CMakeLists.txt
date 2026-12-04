@@ -41,3 +41,8 @@ ADD_EXECUTABLE( testaligndiagnosis testaligndiagnosis.cpp )
 TARGET_LINK_LIBRARIES( testaligndiagnosis ${TEST_LIBRARIES})
 ADD_TEST( NAME AlignDiagnosisTest COMMAND testaligndiagnosis )
 SET_TESTS_PROPERTIES( AlignDiagnosisTest PROPERTIES LABELS "stable")
+
+ADD_EXECUTABLE( test_align_pointing_settings test_align_pointing_settings.cpp )
+TARGET_LINK_LIBRARIES( test_align_pointing_settings ${TEST_LIBRARIES})
+ADD_TEST( NAME AlignPointingSettingsTest COMMAND test_align_pointing_settings )
+SET_TESTS_PROPERTIES( AlignPointingSettingsTest PROPERTIES LABELS "stable")
