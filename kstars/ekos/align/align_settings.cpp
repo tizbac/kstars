@@ -364,6 +364,19 @@ void Align::refreshOpticalTrain()
     opticalTrainCombo->blockSignals(false);
 }
 
+void Align::saveSetting(const QString &key, const QVariant &value)
+{
+    if (key.isEmpty())
+        return;
+
+    // Save immediately to the global settings, and queue the per-optical-train copy.
+    Options::self()->setProperty(key.toLatin1(), value);
+
+    m_Settings[key] = value;
+    m_GlobalSettings[key] = value;
+    m_DebounceTimer.start();
+}
+
 void Align::syncSettings()
 {
     QDoubleSpinBox *dsb = nullptr;
@@ -409,11 +422,7 @@ void Align::syncSettings()
     }
 
     // Save immediately
-    Options::self()->setProperty(key.toLatin1(), value);
-
-    m_Settings[key] = value;
-    m_GlobalSettings[key] = value;
-    m_DebounceTimer.start();
+    saveSetting(key, value);
 }
 
 void Align::settleSettings()

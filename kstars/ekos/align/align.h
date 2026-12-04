@@ -351,6 +351,16 @@ class Align : public QWidget, public Ui::Align
         SkyPoint applyPointingOffset(const SkyPoint &coord) const;
 
         /**
+         * @brief applyPointingOffset The same correction from explicit values instead of the widgets of the
+         * optical train currently in use.
+         * @param coord The coordinates reported by the plate solver.
+         * @param enabled Whether the pointing offset is switched on.
+         * @param raArcsec Offset in RA, in arcseconds.
+         * @param decArcsec Offset in DE, in arcseconds.
+         */
+        static SkyPoint applyPointingOffset(const SkyPoint &coord, bool enabled, double raArcsec, double decArcsec);
+
+        /**
          * @brief Store a measured pointing offset and switch the option on.
          * @param raArcsec Offset in RA, in arcseconds.
          * @param decArcsec Offset in DE, in arcseconds.
@@ -828,6 +838,15 @@ class Align : public QWidget, public Ui::Align
          * global and per-train settings.
          */
         void syncSettings();
+
+        /**
+         * @brief saveSetting Store one setting in the global and the current optical train's settings.
+         * Use it when a value is changed programmatically, since syncSettings() keys off the widget that
+         * emitted the signal.
+         * @param key Object name of the widget backing the setting
+         * @param value The new value
+         */
+        void saveSetting(const QString &key, const QVariant &value);
 
         /**
          * @brief syncControl Sync setting to widget. The value depends on the widget type.

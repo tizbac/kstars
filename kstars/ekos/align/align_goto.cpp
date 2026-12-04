@@ -635,10 +635,18 @@ void Align::coordinateOffset(const SkyPoint &from, const SkyPoint &to, double &r
 
 SkyPoint Align::applyPointingOffset(const SkyPoint &coord) const
 {
-    if (!Options::alignApplyPointingOffset())
+    // The offset is stored per optical train, so use the widgets of the train in use rather than
+    // the global option, which always holds the last train that was touched.
+    return applyPointingOffset(coord, alignApplyPointingOffset->isChecked(),
+                               alignPointingOffsetRA->value(), alignPointingOffsetDE->value());
+}
+
+SkyPoint Align::applyPointingOffset(const SkyPoint &coord, bool enabled, double raArcsec, double decArcsec)
+{
+    if (!enabled)
         return coord;
 
-    return offsetCoordinate(coord, alignPointingOffsetRA->value(), alignPointingOffsetDE->value());
+    return offsetCoordinate(coord, raArcsec, decArcsec);
 }
 
 void Align::setPointingOffset(double raArcsec, double decArcsec)
@@ -646,7 +654,12 @@ void Align::setPointingOffset(double raArcsec, double decArcsec)
     alignPointingOffsetRA->setValue(raArcsec);
     alignPointingOffsetDE->setValue(decArcsec);
     alignApplyPointingOffset->setChecked(true);
-    syncSettings();
+
+    // syncSettings() keys off the widget that emitted the signal, so a programmatic change has to
+    // be stored explicitly. Otherwise the measured offset never reaches the optical train settings.
+    saveSetting("alignPointingOffsetRA", raArcsec);
+    saveSetting("alignPointingOffsetDE", decArcsec);
+    saveSetting("alignApplyPointingOffset", true);
 }
 
 void Align::slotMeasureOffsetFromMount()
