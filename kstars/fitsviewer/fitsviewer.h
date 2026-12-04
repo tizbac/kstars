@@ -62,7 +62,7 @@ class FITSViewer : public KXmlGuiWindow
             LiveStacking
         };
 
-        explicit FITSViewer(QWidget *parent = nullptr, Mode mode = Mode::Full);
+        explicit FITSViewer(QWidget *parent = nullptr, Mode mode = Mode::Full, const QString &stackDirectory = QString());
         /** Constructor. */
         explicit FITSViewer(QWidget *parent);
         ~FITSViewer() override;
@@ -108,6 +108,12 @@ class FITSViewer : public KXmlGuiWindow
         // Live Stack
         LiveStackWebcast* getLiveStackWebcast();
 
+        /**
+         * @brief Point the live stacker at @a directory. Used by Ekos Capture to open the Live
+         * Stacker on the directory the current sequence is capturing into.
+         */
+        void setStackDirectory(const QString &directory);
+
     protected:
         void closeEvent(QCloseEvent *) override;
         void hideEvent(QHideEvent *) override;
@@ -124,6 +130,17 @@ class FITSViewer : public KXmlGuiWindow
         void nextBlink();
         void previousBlink();
         void stack();
+        /**
+         * @brief Start a live stack, optionally in a given directory instead of the directory of
+         * the last opened file.
+         */
+        void stack(const QString &directory);
+        /**
+         * @brief resolveStackDirectory Work out which directory a live stack reads frames from:
+         * the requested one when it exists, otherwise the directory of the last opened file,
+         * otherwise the home directory.
+         */
+        static QString resolveStackDirectory(const QString &requested, const QUrl &lastURL);
         void restack(const int tabUID);
         void stackCancelled(const int tabUID);
         void saveFile();
@@ -201,6 +218,7 @@ class FITSViewer : public KXmlGuiWindow
 
         // Live Stacking
         Mode m_Mode { Mode::Full };
+        QString m_StackDirectory;
         bool m_StackBusy { false };
         void createLiveStackingOnly();
         LiveStackWebcast *m_LiveStackWebcast { nullptr };

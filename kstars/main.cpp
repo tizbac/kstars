@@ -253,6 +253,8 @@ int main(int argc, char *argv[])
     parser.addOption(QCommandLineOption("date", i18n("Date and time."), "string"));
     parser.addOption(QCommandLineOption("paused", i18n("Start with clock paused.")));
     parser.addOption(QCommandLineOption("live-stacker", i18n("Run Live Stacker standalone mode")));
+    parser.addOption(QCommandLineOption("stack-directory", i18n("Directory to live stack from (with --live-stacker)"),
+                                        "directory"));
 
     // urls to open
     parser.addPositionalArgument(QStringLiteral("urls"), i18n("FITS file(s) to open."),
@@ -263,7 +265,7 @@ int main(int argc, char *argv[])
 
     if (parser.isSet("live-stacker"))
     {
-        if (!KStars::launchLiveStackerStandalone())
+        if (!KStars::launchLiveStackerStandalone(parser.value("stack-directory")))
         {
             qCritical() << "Failed to initialize Live Stacker";
             return 1;

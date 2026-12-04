@@ -1358,11 +1358,22 @@ void KStars::slotBlink()
 void KStars::slotStack()
 {
 #if defined(HAVE_CFITSIO)
+    launchLiveStacker();
+#endif
+}
+
+void KStars::launchLiveStacker(const QString &directory)
+{
+#ifdef HAVE_CFITSIO
     if (Options::liveStackerOwnProcess())
     {
         // Fire up Live Stacker as a separate process
         QString currentExecutablePath = QCoreApplication::applicationFilePath();
         QStringList args = { "--live-stacker" };
+
+        if (!directory.isEmpty())
+            args << "--stack-directory" << directory;
+
         QProcess *liveStacker = new QProcess(this);
         liveStacker->setProgram(currentExecutablePath);
         liveStacker->setArguments(args);
@@ -1389,8 +1400,10 @@ void KStars::slotStack()
     else
     {
         auto fv = createFITSViewer();
-        fv->stack();
+        fv->stack(directory);
     }
+#else
+    Q_UNUSED(directory);
 #endif
 }
 

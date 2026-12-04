@@ -141,7 +141,7 @@ class KStars : public KXmlGuiWindow
              * @short Launches the Live Stacker in standalone mode.
              * @return pointer to the instance
              */
-        static bool launchLiveStackerStandalone();
+        static bool launchLiveStackerStandalone(const QString &stackDirectory = QString());
 
         /** @return a pointer to the instance of this class */
         inline static KStars *Instance()
@@ -979,6 +979,12 @@ class KStars : public KXmlGuiWindow
         void closeEvent(QCloseEvent *event) override;
 
     public:
+        /**
+         * @brief launchLiveStacker Open the Live Stacker, optionally pointed at @a directory
+         * (e.g. the directory the Capture sequence is writing frames to).
+         */
+        void launchLiveStacker(const QString &directory = QString());
+
         /** Check if the KStars main window is shown */
         bool isGUIReady()
         {
