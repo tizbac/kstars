@@ -30,4 +30,10 @@ class TestPointingOffset : public QObject
 
         /** @brief The sign convention: the offset is mount axis minus solver axis */
         void testSignConvention();
+
+        /** @brief A disabled offset leaves the solution untouched */
+        void testApplyPointingOffsetDisabled();
+
+        /** @brief Applying the measured offset lands the mount axis on the solver axis */
+        void testApplyPointingOffsetEnabled();
 };
