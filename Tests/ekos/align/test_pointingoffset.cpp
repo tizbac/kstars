@@ -145,4 +145,34 @@ void TestPointingOffset::testSignConvention()
     QVERIFY(qAbs(decArcsec + 50.0) < 1e-6);
 }
 
+void TestPointingOffset::testApplyPointingOffsetDisabled()
+{
+    SkyPoint solution = makeCoord(6.5, -12.0);
+
+    // A stored offset must not move the mount while the option is switched off.
+    SkyPoint unchanged = Ekos::Align::applyPointingOffset(solution, false, 3600.0, 3600.0);
+
+    QVERIFY(qAbs(unchanged.ra().Degrees() - solution.ra().Degrees()) < 1e-9);
+    QVERIFY(qAbs(unchanged.dec().Degrees() - solution.dec().Degrees()) < 1e-9);
+    QVERIFY(qAbs(arcsecSeparation(unchanged, solution)) < 1e-9);
+}
+
+void TestPointingOffset::testApplyPointingOffsetEnabled()
+{
+    // The offset is measured as mount axis minus solver axis. Applying it to the solution
+    // commands the mount axis to where the solver scope was looking.
+    SkyPoint solver = makeCoord(18.0, 60.0);
+    SkyPoint mountAxis = Ekos::Align::offsetCoordinate(solver, 100.0, 50.0);
+
+    double raArcsec, decArcsec;
+    Ekos::Align::coordinateOffset(mountAxis, solver, raArcsec, decArcsec);
+
+    SkyPoint commanded = Ekos::Align::applyPointingOffset(solver, true, raArcsec, decArcsec);
+    QVERIFY(qAbs(arcsecSeparation(commanded, mountAxis)) < 1e-6);
+
+    // A zero offset is a no-op even when the option is on.
+    SkyPoint same = Ekos::Align::applyPointingOffset(solver, true, 0.0, 0.0);
+    QVERIFY(qAbs(arcsecSeparation(same, solver)) < 1e-9);
+}
+
 QTEST_GUILESS_MAIN(TestPointingOffset)
