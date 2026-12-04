@@ -147,4 +147,43 @@ void TestMainWindowTabManager::testDisableDetachesAllTools()
     QVERIFY(indiPanel.property("embeddedInMainWindow").toBool() == false);
 }
 
+void TestMainWindowTabManager::testReattachAfterClose()
+{
+    MainWindowTabManager manager;
+    manager.enable();
+    // The main window is on screen in the real application; visibility of an embedded tool is
+    // only meaningful once the tab container itself is shown.
+    manager.tabWidget()->show();
+
+    // The INDI Control Panel is created as a top level window, like the panel itself.
+    QWidget indiPanel(nullptr, Qt::Window);
+    indiPanel.setWindowTitle("INDI Control Panel");
+
+    // A device connects: the panel becomes a tab of the main window.
+    manager.addTab(&indiPanel, "INDI Control Panel", true, true);
+    QVERIFY(manager.tabWidget()->count() == 1);
+    QVERIFY(indiPanel.isVisible());
+
+    // The user closes the tab, which hides the panel.
+    QVERIFY(manager.closeTab(&indiPanel));
+    QVERIFY(!manager.hasTab(&indiPanel));
+    QVERIFY(!indiPanel.isVisible());
+
+    // Another device connects later: the panel is embedded again, and only once.
+    manager.addTab(&indiPanel, "INDI Control Panel", true, true);
+    QVERIFY(manager.tabWidget()->count() == 1);
+    QVERIFY(manager.hasTab(&indiPanel));
+    QVERIFY(indiPanel.isVisible());
+    QVERIFY(!(indiPanel.windowFlags() & Qt::Window));
+
+    // Detaching and re-attaching works the same way.
+    QVERIFY(manager.detachTab(&indiPanel));
+    QVERIFY(indiPanel.parent() == nullptr);
+    QVERIFY(indiPanel.windowFlags() & Qt::Window);
+
+    manager.addTab(&indiPanel, "INDI Control Panel", true, true);
+    QVERIFY(manager.tabWidget()->count() == 1);
+    QVERIFY(!(indiPanel.windowFlags() & Qt::Window));
+}
+
 QTEST_MAIN(TestMainWindowTabManager)

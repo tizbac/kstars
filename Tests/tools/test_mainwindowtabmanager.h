@@ -33,4 +33,7 @@ class TestMainWindowTabManager : public QObject
 
         /** @brief Disabling tab mode detaches every embedded tool */
         void testDisableDetachesAllTools();
+
+        /** @brief A tool closed and connected again ends up with a single visible tab */
+        void testReattachAfterClose();
 };
