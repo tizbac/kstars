@@ -290,6 +290,25 @@ void FITSTab::initStack(const QString &dir, FITSMode mode, FITSScale filter)
     m_View->initStack();
 }
 
+void FITSTab::setStackDirectory(const QString &dir)
+{
+    if (dir.isEmpty() || !QFileInfo(dir).isDir())
+        return;
+
+    m_CurrentStackDir = dir;
+
+    // The live stacking pane is only built for live stack tabs.
+    if (m_LiveStackingUI.Stack == nullptr)
+        return;
+
+    m_LiveStackingUI.Stack->setText(dir);
+
+    // An align master from another directory does not apply to this one.
+    const QString alignMaster = m_LiveStackingUI.AlignMaster->text();
+    if (!alignMaster.isEmpty() && QFileInfo(alignMaster).absolutePath() != dir)
+        m_LiveStackingUI.AlignMaster->setText("");
+}
+
 bool FITSTab::shouldComputeHFR() const
 {
     if (viewer->isStarsMarked())

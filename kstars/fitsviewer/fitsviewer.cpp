@@ -45,7 +45,8 @@ QList<KLocalizedString> FITSViewer::filterTypes = {ki18n("Auto Stretch"), ki18n(
     ki18n("Flip Vertical")
 };
 
-FITSViewer::FITSViewer(QWidget *parent, Mode mode) : KXmlGuiWindow(parent), m_Mode(mode)
+FITSViewer::FITSViewer(QWidget *parent, Mode mode, const QString &stackDirectory)
+    : KXmlGuiWindow(parent), m_Mode(mode), m_StackDirectory(stackDirectory)
 
 {
 #ifdef Q_OS_MACOS
@@ -151,7 +152,10 @@ FITSViewer::FITSViewer(QWidget *parent, Mode mode) : KXmlGuiWindow(parent), m_Mo
         actionCollection()->setDefaultShortcut(action, QKeySequence(Qt::CTRL | Qt::Key_K | Qt::SHIFT));
 #endif
         action->setText(i18n("Live Stacker..."));
-        connect(action, &QAction::triggered, this, &FITSViewer::stack);
+        connect(action, &QAction::triggered, this, [this]()
+        {
+            stack(m_StackDirectory);
+        });
     }
 #endif
 
@@ -384,7 +388,7 @@ FITSViewer::FITSViewer(QWidget *parent, Mode mode) : KXmlGuiWindow(parent), m_Mo
         resize(INITIAL_W, INITIAL_H);
 
     if (m_Mode == Mode::LiveStacking)
-        stack();
+        stack(m_StackDirectory);
 }
 
 void FITSViewer::changeAlwaysOnTop(Qt::ApplicationState state)
@@ -1179,6 +1183,11 @@ void FITSViewer::openFile()
 // Launch the Live Stacking functionality...
 void FITSViewer::stack()
 {
+    stack(m_StackDirectory);
+}
+
+void FITSViewer::stack(const QString &directory)
+{
 #if defined(HAVE_CFITSIO)
     if (m_StackBusy)
         return;
@@ -1189,15 +1198,7 @@ void FITSViewer::stack()
     qCDebug(KSTARS_FITS) << QString("Live Stacker running openCV on %1 threads. SIMD Features enabled: %2")
                          .arg(cv::getNumThreads()).arg(QString::fromStdString(cv::getCPUFeaturesLine()));
 
-    QString topDir = QDir::homePath();
-    QString filePath = lastURL.path();
-    if (filePath.isEmpty())
-        filePath = lastURL.toString();
-    QFileInfo fileInfo(filePath);
-    if (fileInfo.isDir())
-        topDir = fileInfo.absoluteFilePath();
-    else if (fileInfo.isFile())
-        topDir = fileInfo.absolutePath();
+    QString topDir = resolveStackDirectory(directory, lastURL);
     const QUrl imageName;
 
     led.setColor(Qt::yellow);
@@ -1227,6 +1228,46 @@ void FITSViewer::stack()
 
     tab->initStack(topDir, FITS_LIVESTACKING, FITS_NONE);
 #endif // defined(HAVE_CFITSIO)
+}
+
+QString FITSViewer::resolveStackDirectory(const QString &requested, const QUrl &lastURL)
+{
+    // An explicitly requested directory (e.g. the directory a Capture sequence is writing
+    // frames into) wins, provided it exists.
+    if (!requested.isEmpty() && QFileInfo(requested).isDir())
+        return QFileInfo(requested).absoluteFilePath();
+
+    // Otherwise fall back to where the viewer was last looking.
+    QString filePath = lastURL.path();
+
+    if (filePath.isEmpty())
+        filePath = lastURL.toString();
+
+    const QFileInfo fileInfo(filePath);
+
+    if (fileInfo.isDir())
+        return fileInfo.absoluteFilePath();
+
+    if (fileInfo.isFile())
+        return fileInfo.absolutePath();
+
+    return QDir::homePath();
+}
+
+void FITSViewer::setStackDirectory(const QString &directory)
+{
+#ifdef HAVE_CFITSIO
+    if (directory.isEmpty() || !QFileInfo(directory).isDir())
+        return;
+
+    m_StackDirectory = directory;
+
+    for (auto tab : std::as_const(m_Tabs))
+    {
+        if (tab != nullptr)
+            tab->setStackDirectory(directory);
+    }
+#endif // HAVE_CFITSIO
 }
 
 // Called when a stacking operation is in motion...

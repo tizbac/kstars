@@ -56,4 +56,9 @@ ADD_CUSTOM_COMMAND( TARGET testfitsviewroi POST_BUILD
             ${CMAKE_CURRENT_BINARY_DIR}/roi-selection.fits)
 ADD_TEST( NAME FitsViewROITest COMMAND testfitsviewroi )
 SET_TESTS_PROPERTIES( FitsViewROITest PROPERTIES LABELS "stable")
+
+ADD_EXECUTABLE( testlivestackdirectory testlivestackdirectory.cpp )
+TARGET_LINK_LIBRARIES( testlivestackdirectory ${TEST_LIBRARIES})
+ADD_TEST( NAME LiveStackDirectoryTest COMMAND testlivestackdirectory )
+SET_TESTS_PROPERTIES( LiveStackDirectoryTest PROPERTIES LABELS "stable")
 endif()

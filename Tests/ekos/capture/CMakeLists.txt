@@ -64,6 +64,11 @@ TARGET_LINK_LIBRARIES( test_camerastate ${TEST_LIBRARIES})
 ADD_TEST( NAME TestCameraState COMMAND test_camerastate )
 SET_TESTS_PROPERTIES( TestCameraState PROPERTIES LABELS "stable" )
 
+ADD_EXECUTABLE( test_capturedirectory test_capturedirectory.cpp)
+TARGET_LINK_LIBRARIES( test_capturedirectory ${TEST_LIBRARIES})
+ADD_TEST( NAME TestCaptureDirectory COMMAND test_capturedirectory )
+SET_TESTS_PROPERTIES( TestCaptureDirectory PROPERTIES LABELS "stable" )
+
 ADD_EXECUTABLE( test_capturehistorynavigation test_capturehistorynavigation.cpp)
 TARGET_LINK_LIBRARIES( test_capturehistorynavigation ${TEST_LIBRARIES})
 ADD_TEST( NAME TestCaptureHistoryNavigation COMMAND test_capturehistorynavigation )

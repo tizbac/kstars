@@ -220,7 +220,7 @@ KStars *KStars::createInstance(bool doSplash, bool clockrun, const QString &star
     return pinstance;
 }
 
-bool KStars::launchLiveStackerStandalone()
+bool KStars::launchLiveStackerStandalone(const QString &stackDirectory)
 {
     // Setup basic KAboutData
     KLocalizedString::setApplicationDomain("kstars");
@@ -263,7 +263,7 @@ bool KStars::launchLiveStackerStandalone()
         KSTheme::Manager::instance()->setIconTheme(KSTheme::Manager::BREEZE_THEME);
 
     // Launch FITSViewer in live stacking mode
-    auto viewer = new FITSViewer(mainWindow, FITSViewer::Mode::LiveStacking);
+    auto viewer = new FITSViewer(mainWindow, FITSViewer::Mode::LiveStacking, stackDirectory);
     viewer->show();
     return true;
 }
