@@ -186,14 +186,19 @@ void KStars::attachFITSViewerTab(const QSharedPointer<FITSViewer> &viewer)
     activateMainWindowTab(viewer.get());
 }
 
-void KStars::ensureLiveStackerTab()
+void KStars::ensureLiveStackerTab(const QString &directory)
 {
     if (!mainWindowTabsEnabled() || Options::liveStackerOwnProcess())
         return;
 
     if (m_LiveStackerViewer.isNull())
     {
-        m_LiveStackerViewer.reset(new FITSViewer(nullptr, FITSViewer::Mode::LiveStacking), &QObject::deleteLater);
+        m_LiveStackerViewer.reset(new FITSViewer(nullptr, FITSViewer::Mode::LiveStacking, directory),
+                                  &QObject::deleteLater);
+    }
+    else
+    {
+        m_LiveStackerViewer->setStackDirectory(directory);
     }
 
     attachMainWindowTab(m_LiveStackerViewer.get(), i18nc("@title:tab", "Live Stacker"));

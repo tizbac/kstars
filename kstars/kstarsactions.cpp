@@ -1433,13 +1433,20 @@ void KStars::slotBlink()
 
 void KStars::slotStack()
 {
-#if defined(HAVE_CFITSIO)
+    launchLiveStacker();
+}
+
+void KStars::launchLiveStacker(const QString &directory)
+{
+#ifdef HAVE_CFITSIO
     if (mainWindowTabsEnabled() && !Options::liveStackerOwnProcess())
     {
-        ensureLiveStackerTab();
+        ensureLiveStackerTab(directory);
 
-        if (!m_LiveStackerViewer.isNull())
-            m_LiveStackerViewer->stack();
+        // The embedded Live Stacker keeps one stack session open and re-points it at the
+        // capture directory. Only start a new one if the tab is still empty.
+        if (!m_LiveStackerViewer.isNull() && m_LiveStackerViewer->empty())
+            m_LiveStackerViewer->stack(directory);
 
         return;
     }
@@ -1449,6 +1456,10 @@ void KStars::slotStack()
         // Fire up Live Stacker as a separate process
         QString currentExecutablePath = QCoreApplication::applicationFilePath();
         QStringList args = { "--live-stacker" };
+
+        if (!directory.isEmpty())
+            args << "--stack-directory" << directory;
+
         QProcess *liveStacker = new QProcess(this);
         liveStacker->setProgram(currentExecutablePath);
         liveStacker->setArguments(args);
@@ -1475,8 +1486,10 @@ void KStars::slotStack()
     else
     {
         auto fv = createFITSViewer();
-        fv->stack();
+        fv->stack(directory);
     }
+#else
+    Q_UNUSED(directory);
 #endif
 }
 

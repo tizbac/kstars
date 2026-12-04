@@ -348,6 +348,12 @@ class Camera : public QWidget, public Ui::Camera
             return state()->getActiveJob();
         }
 
+        /**
+         * @brief captureDirectory The directory the active sequence job writes captured frames to.
+         * Falls back to the configured capture directory when no job is active yet.
+         */
+        QString captureDirectory();
+
         // Shortcut to the active camera held in the device adaptor
         ISD::Camera *activeCamera();
 
