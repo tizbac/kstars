@@ -33,6 +33,7 @@
 #include <ekos_capture_debug.h>
 
 #include <QFileDialog>
+#include <QDir>
 
 namespace Ekos
 {
@@ -110,6 +111,9 @@ void Ekos::Camera::init()
     queueDownB->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     selectFileDirectoryB->setIcon(QIcon::fromTheme("document-open-folder"));
     selectFileDirectoryB->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    liveStackerB->setIcon(QIcon::fromTheme("kstars_fitsviewer"));
+    liveStackerB->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    liveStackerB->setToolTip(i18n("Open the Live Stacker on the directory this sequence captures into"));
     queueLoadB->setIcon(QIcon::fromTheme("document-open"));
     queueLoadB->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     queueSaveB->setIcon(QIcon::fromTheme("document-save"));
@@ -174,6 +178,21 @@ ISD::Camera *Camera::activeCamera()
     return m_DeviceAdaptor ? m_DeviceAdaptor->getActiveCamera() : nullptr;
 }
 
+QString Camera::captureDirectory()
+{
+    const auto job = activeJob();
+
+    if (job != nullptr)
+    {
+        const QString dir = job->getCoreProperty(SequenceJob::SJ_LocalDirectory).toString();
+
+        if (!dir.isEmpty())
+            return dir;
+    }
+
+    return fileDirectoryT->text();
+}
+
 void Camera::initCamera()
 {
     KStarsData::Instance()->userdb()->GetAllDSLRInfos(state()->DSLRInfos());
@@ -196,6 +215,22 @@ void Camera::initCamera()
     connect(pauseB, &QPushButton::clicked, this, &Camera::pause);
     connect(previewB, &QPushButton::clicked, this, &Camera::capturePreview);
     connect(loopB, &QPushButton::clicked, this, &Camera::startFraming);
+
+#ifdef HAVE_CFITSIO
+    connect(liveStackerB, &QPushButton::clicked, this, [this]()
+    {
+        const QString dir = captureDirectory();
+
+        // The capture directory is created when the first frame is saved, but the Live Stacker
+        // needs it to exist in order to watch it.
+        if (!dir.isEmpty() && !QDir(dir).exists())
+            QDir().mkpath(dir);
+
+        KStars::Instance()->launchLiveStacker(dir);
+    });
+#else
+    liveStackerB->setEnabled(false);
+#endif
 
     connect(captureBinHN, static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged), captureBinVN,
             &QSpinBox::setValue);

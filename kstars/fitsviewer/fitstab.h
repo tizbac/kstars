@@ -100,6 +100,19 @@ class FITSTab : public QWidget
          */
         void initStack(const QString &dir, FITSMode mode = FITS_LIVESTACKING, FITSScale filter = FITS_NONE);
 
+        /**
+         * @brief Point an existing live stack tab at a different directory.
+         */
+        void setStackDirectory(const QString &dir);
+
+        /**
+         * @brief The directory this live stack tab is stacking from.
+         */
+        QString getStackDirectory() const
+        {
+            return m_CurrentStackDir;
+        }
+
         void setTabName(const QString &name)
         {
             m_TabName = name;
