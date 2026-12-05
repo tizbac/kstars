@@ -41,6 +41,7 @@
 #endif
 
 #include <QComboBox>
+#include <QFileInfo>
 #include <QMetaProperty>
 #include <QMetaType>
 #include <QPointer>
@@ -82,6 +83,38 @@ void startProcess(QProcess &process, const QString &program, const QStringList &
         process.start("flatpak-spawn", QStringList() << "--host" << program << args);
     else
         process.start(program, args);
+}
+
+QString resolveNoImagePath(const QString &configuredPath)
+{
+    if (!configuredPath.isEmpty())
+    {
+        const QFileInfo info(configuredPath);
+        if (info.isFile() && info.isReadable())
+            return info.absoluteFilePath();
+    }
+    return QStringLiteral(":/images/noimage.png");
+}
+
+QString noImagePath()
+{
+    const QString configured = Options::noImagePath().toLocalFile();
+    if (!configured.isEmpty())
+    {
+        const QFileInfo info(configured);
+        if (!(info.isFile() && info.isReadable()))
+        {
+            // Called from many display sites, so only warn about a broken setting once.
+            static bool warned = false;
+            if (!warned)
+            {
+                warned = true;
+                qCWarning(KSTARS) << "Configured placeholder image is not a readable file:" << configured
+                                  << "- falling back to the built-in placeholder.";
+            }
+        }
+    }
+    return resolveNoImagePath(configured);
 }
 
 bool openDataFile(QFile &file, const QString &s)

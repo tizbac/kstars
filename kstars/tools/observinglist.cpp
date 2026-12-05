@@ -176,7 +176,7 @@ ObservingList::ObservingList()
     ui->OALExport->setEnabled(false);
 
     m_NoImagePixmap =
-        QPixmap(":/images/noimage.png")
+        QPixmap(KSUtils::noImagePath())
         .scaled(ui->ImagePreview->width(), ui->ImagePreview->height(), Qt::KeepAspectRatio, Qt::FastTransformation);
     m_altCostHelper = [this](const SkyPoint & p) -> QStandardItem *
     {
@@ -1629,7 +1629,7 @@ bool ObservingList::eventFilter(QObject *obj, QEvent *event)
 
 void ObservingList::slotSearchImage()
 {
-    QPixmap *pm                  = new QPixmap(":/images/noimage.png");
+    QPixmap *pm                  = new QPixmap(KSUtils::noImagePath());
     QPointer<ThumbnailPicker> tp = new ThumbnailPicker(currentObject(), *pm, this, 200, 200, i18n("Image Chooser"));
     if (tp->exec() == QDialog::Accepted)
     {

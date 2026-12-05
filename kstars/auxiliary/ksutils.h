@@ -87,6 +87,22 @@ bool isFlatpak();
  */
 void startProcess(QProcess &process, const QString &program, const QStringList &args = {});
 
+/** Resolve a configured placeholder image path.
+ *  If @p configuredPath points to an existing readable file, its absolute path is
+ *  returned; otherwise the built-in ":/images/noimage.png" resource is returned.
+ *  This pure form does not consult the user settings; see noImagePath() for that.
+ *  @param configuredPath A path to an image file, possibly empty
+ */
+QString resolveNoImagePath(const QString &configuredPath);
+
+/** Return the image shown wherever KStars displays its built-in "no image" placeholder
+ *  (FITS Viewer, Live Stacker, HiPS previews, object thumbnails, image chooser, ...).
+ *  Reads Options::noImagePath(): an existing readable file is used (as an absolute
+ *  path), anything else — empty setting, missing or unreadable file — falls back to
+ *  the built-in ":/images/noimage.png" resource.
+ */
+QString noImagePath();
+
 /** Attempt to open the data file named filename, using the QFile object "file".
  *First look in the standard KDE directories, then look in a local "data"
  *subdirectory.  If the data file cannot be found or opened, display a warning
