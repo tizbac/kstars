@@ -32,6 +32,7 @@
 
 #include <KActionCollection>
 #include <KLocalizedString>
+#include <KMessageBox>
 
 #include <QtConcurrent>
 #include <QScrollBar>
@@ -42,6 +43,15 @@
 #include <QGestureEvent>
 #include <QMutexLocker>
 #include <QElapsedTimer>
+#include <QDialog>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QLabel>
+#include <QProgressDialog>
+#include <QPushButton>
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <atomic>
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -2574,6 +2584,165 @@ void FITSView::viewStarProfile()
         updateFrame(); //this is to update for the marked stars
 
 #endif
+}
+
+void FITSView::computeArtificialFlat(int gridX, int gridY)
+{
+    if (m_artificialFlatRunning)
+        return;
+
+    const QSharedPointer<FITSData> data = m_ImageData;
+    if (data.isNull() || data->width() == 0 || data->getImageBuffer() == nullptr)
+    {
+        KMessageBox::information(this, i18n("No image is loaded — open an image first."));
+        return;
+    }
+
+#ifdef HAVE_STELLARSOLVER
+    // Same star-extraction settings as the "Detect Stars in Image" toolbar action.
+    QVariantMap extractionSettings;
+    extractionSettings["optionsProfileIndex"] = Options::hFROptionsProfile();
+    extractionSettings["optionsProfileGroup"] = static_cast<int>(Ekos::HFRProfiles);
+    data->setSourceExtractorSettings(extractionSettings);
+#endif
+
+    m_artificialFlatRunning = true;
+
+    QProgressDialog *progress = new QProgressDialog(i18n("Detecting stars and building the flat…"),
+        i18n("Cancel"), 0, 0, this);
+    progress->setWindowTitle(i18n("Artificial Flat"));
+    progress->setMinimumDuration(0);
+
+    auto cancelFlag = std::make_shared<std::atomic_bool>(false);
+    connect(progress, &QProgressDialog::canceled, this, [cancelFlag]()
+    {
+        // Takes effect once the (uninterruptible) star detection is done.
+        *cancelFlag = true;
+    });
+
+    auto *watcher = new QFutureWatcher<ArtificialFlatResult>(this);
+    connect(watcher, &QFutureWatcher<ArtificialFlatResult>::finished, this,
+            [this, watcher, progress, cancelFlag]()
+    {
+        watcher->deleteLater();
+        progress->close();
+        progress->deleteLater();
+        m_artificialFlatRunning = false;
+
+        const ArtificialFlatResult result = watcher->result();
+        if (!result.ok)
+        {
+            // A cancelled run leaves the error empty; real failures get reported.
+            if (!result.error.isEmpty())
+                KMessageBox::error(this, result.error);
+            return;
+        }
+
+        showArtificialFlatResult(result);
+    });
+
+    // Star detection and sampling run off the GUI thread (the same synchronous-wait pattern the
+    // internal guider uses). The worker only touches the FITSData — read-only buffer and star
+    // list — and the shared cancel flag, never the view, so a closing view cannot leave it
+    // dangling; the watcher is parented to the view and dies with it.
+    QFuture<ArtificialFlatResult> future = QtConcurrent::run(
+            [data, gridX, gridY, cancelFlag]() -> ArtificialFlatResult
+    {
+        data->findStars(ALGORITHM_SEP).waitForFinished();
+        if (*cancelFlag)
+            return {};
+
+        const QList<Edge *> centers = data->getStarCenters();
+        QVector<StarSpot> stars;
+        stars.reserve(centers.size());
+        for (const Edge *center : centers)
+        {
+            if (center == nullptr || center->x < 0.0f || center->y < 0.0f)
+                continue;
+            // Exclusion disk: about three HFR radii (or half the reported width), plus a margin.
+            const float size = (center->HFR > 0.0f) ? 3.0f * center->HFR : 0.5f * center->width;
+            stars.append(StarSpot{center->x, center->y, std::max(size, 3.0f) + 3.0f});
+        }
+
+        const FITSImage::Statistic &stats = data->getStatistics();
+        ArtificialFlatResult result = ArtificialFlat::compute(data->getImageBuffer(), stats.width, stats.height,
+                                      stats.channels, stats.bytesPerPixel, stats.dataType,
+                                      gridX, gridY, stars);
+        result.sourceName = QFileInfo(data->filename()).fileName();
+        return result;
+    });
+    watcher->setFuture(future);
+}
+
+void FITSView::showArtificialFlatResult(const ArtificialFlatResult &result)
+{
+    QDialog *dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(i18n("Artificial Flat"));
+
+    auto *layout = new QVBoxLayout(dialog);
+
+    QLabel *previewLabel = new QLabel(dialog);
+    const QImage preview = ArtificialFlat::makePreview(result);
+    if (!preview.isNull())
+        previewLabel->setPixmap(QPixmap::fromImage(preview));
+    previewLabel->setAlignment(Qt::AlignCenter);
+    layout->addWidget(previewLabel);
+
+    QLabel *infoLabel;
+    if (result.uniformFallback)
+    {
+        infoLabel = new QLabel(
+            i18n("Every grid cell overlapped a star — the flat fell back to a uniform level. Use a "
+             "finer grid or a frame with fewer stars."),
+            dialog);
+    }
+    else
+    {
+        infoLabel = new QLabel(
+            i18n("Grid %1×%2 (%3 cells, %4 excluded for stars) — %5×%6 px, normalized to a median of 1.0.",
+                 result.gridX, result.gridY, result.totalCells, result.excludedCells, result.width,
+                 result.height),
+            dialog);
+    }
+    infoLabel->setWordWrap(true);
+    layout->addWidget(infoLabel);
+
+    auto *buttons = new QHBoxLayout;
+    QPushButton *saveButton = new QPushButton(i18n("Save to File..."), dialog);
+    QPushButton *closeButton = new QPushButton(i18n("Close"), dialog);
+    connect(closeButton, &QPushButton::clicked, dialog, &QDialog::close);
+    buttons->addStretch();
+    buttons->addWidget(saveButton);
+    buttons->addWidget(closeButton);
+    layout->addLayout(buttons);
+
+    connect(saveButton, &QPushButton::clicked, this, [this, result]()
+    {
+        const QString baseName = QFileInfo(result.sourceName).completeBaseName();
+        const QString defaultName =
+            baseName.isEmpty() ? QStringLiteral("artificial_flat.fits") : baseName + QStringLiteral("_artificial_flat.fits");
+        const QString path = QFileDialog::getSaveFileName(this, i18n("Save Artificial Flat"), defaultName,
+                             i18n("FITS files (*.fits *.fit)"));
+        if (path.isEmpty())
+            return;
+
+        QString error;
+        if (ArtificialFlat::save(path, result, error))
+        {
+            KMessageBox::information(this,
+                                     i18n("Flat saved to %1.\nIt can be selected as a master flat in the Live "
+                 "Stacker, or kept in your flat library.",
+                                          path));
+        }
+        else
+        {
+            KMessageBox::error(this, error);
+        }
+    });
+
+    dialog->show();
+    dialog->raise();
 }
 
 void FITSView::togglePixelGrid()

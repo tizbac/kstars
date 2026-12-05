@@ -535,6 +535,7 @@ if (CFITSIO_FOUND)
         fitsviewer/fitshistogrameditor.cpp
         fitsviewer/fitshistogramview.cpp
         fitsviewer/fitshistogramcommand.cpp
+        fitsviewer/artificialflat.cpp
         fitsviewer/fitsview.cpp
         fitsviewer/summaryfitsview.cpp
         fitsviewer/fitsdata.cpp

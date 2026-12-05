@@ -102,6 +102,7 @@
         <Action name="image_stats" />
         <Action name="image_stretch" />
         <Action name="image_roi_stats" />
+        <Action name="artificial_flat" />
 </ToolBar>
 
 </kpartgui>

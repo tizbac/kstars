@@ -19,6 +19,8 @@
 #include "starprofileviewer.h"
 #endif
 
+#include "artificialflat.h"
+
 #include <QColor>
 #include <QFutureWatcher>
 #include <QPixmap>
@@ -271,6 +273,15 @@ class FITSView : public QScrollArea
         {
             return showStarProfile;
         }
+        /**
+         * @brief Compute an artificial flat (an image with the stars removed) from the current frame.
+         *
+         * Star detection and sampling run off the GUI thread; on completion a dialog previews the
+         * result and offers to save it as a FITS flat (usable e.g. as a Live Stacker master flat).
+         * @param gridX Number of grid points across the frame
+         * @param gridY Number of grid points down the frame
+         */
+        void computeArtificialFlat(int gridX, int gridY);
         // Floating toolbar
         void createFloatingToolBar();
 
@@ -434,6 +445,7 @@ class FITSView : public QScrollArea
 
     private:
         bool processData();
+        void showArtificialFlatResult(const ArtificialFlatResult &result);
         void doStretch(QImage *outputImage);
         double scaleSize(double size);
         bool isLargeImage();
@@ -498,6 +510,7 @@ class FITSView : public QScrollArea
         QSharedPointer<ImageMask> m_ImageMask;
 
         CursorMode cursorMode { selectCursor };
+        bool m_artificialFlatRunning { false };
         bool zooming { false };
         int zoomTime { 0 };
         QPoint zoomLocation;
