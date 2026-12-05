@@ -12,6 +12,7 @@
 
 #include "fitsdata.h"
 #include "fitslabel.h"
+#include "lineprofileviewer.h"
 #include "hips/hipsfinder.h"
 #include "kstarsdata.h"
 
@@ -229,6 +230,7 @@ FITSView::FITSView(QWidget * parent, FITSMode fitsMode, FITSScale filterType)
     connect(m_ImageFrame, &FITSLabel::rectangleSelected, this, &FITSView::processRectangle);
     connect(m_ImageFrame, &FITSLabel::highlightSelected, this, &FITSView::processHighlight);
     connect(m_ImageFrame, &FITSLabel::circleSelected, this, &FITSView::processCircle);
+    connect(m_ImageFrame, &FITSLabel::lineSelected, this, &FITSView::processLineSelection);
     connect(this, &FITSView::setRubberBand, m_ImageFrame, &FITSLabel::setRubberBand);
     connect(this, &FITSView::showRubberBand, m_ImageFrame, &FITSLabel::showRubberBand);
     connect(this, &FITSView::zoomRubberBand, m_ImageFrame, &FITSLabel::zoomRubberBand);
@@ -327,6 +329,10 @@ void FITSView::updateMouseCursor()
     else if (cursorMode == crosshairCursor)
     {
         viewport()->setCursor(QCursor(magentaScopePixmap, 10, 10));
+    }
+    else if (cursorMode == lineCursor)
+    {
+        viewport()->setCursor(Qt::CrossCursor);
     }
 }
 
@@ -595,6 +601,9 @@ bool FITSView::loadData(const QSharedPointer<FITSData> &data)
 
     // Takes control of the objects passed in.
     m_ImageData = data;
+    // The line-profile tool's line belongs to the previous image; drop it with the new data.
+    if (m_ImageFrame != nullptr)
+        m_ImageFrame->clearProfileLine();
     // set the image mask geometry
     if (m_ImageMask != nullptr)
         m_ImageMask->setImageGeometry(data->width(), data->height());
@@ -662,6 +671,7 @@ bool FITSView::processData()
         connect(m_ImageFrame, &FITSLabel::markerSelected, this, &FITSView::processMarkerSelection);
         connect(m_ImageFrame, &FITSLabel::highlightSelected, this, &FITSView::processHighlight);
         connect(m_ImageFrame, &FITSLabel::circleSelected, this, &FITSView::processCircle);
+        connect(m_ImageFrame, &FITSLabel::lineSelected, this, &FITSView::processLineSelection);
     }
     m_ImageFrame->setSize(image_width, image_height);
 
@@ -2574,6 +2584,47 @@ void FITSView::viewStarProfile()
         updateFrame(); //this is to update for the marked stars
 
 #endif
+}
+
+void FITSView::toggleLineProfile()
+{
+    if (cursorMode == FITSView::lineCursor)
+    {
+        // Leaving the tool: restore the previous cursor mode and drop the measured line
+        // together with its plot.
+        setCursorMode(lineToolPreviousMode);
+        if (m_ImageFrame != nullptr)
+            m_ImageFrame->clearProfileLine();
+        if (lineProfileWidget != nullptr)
+        {
+            lineProfileWidget->close();
+            lineProfileWidget->deleteLater();
+            lineProfileWidget.clear();
+        }
+    }
+    else
+    {
+        lineToolPreviousMode = cursorMode;
+        setCursorMode(FITSView::lineCursor);
+    }
+}
+
+void FITSView::processLineSelection(QPoint p1, QPoint p2)
+{
+    if (m_ImageData == nullptr)
+        return;
+
+    QVector<QPoint> samplePixels;
+    const QVector<double> samples = m_ImageData->lineProfile(p1, p2, &samplePixels);
+    if (samples.isEmpty())
+        return;
+
+    if (lineProfileWidget == nullptr)
+        lineProfileWidget = new LineProfileViewer(this);
+
+    lineProfileWidget->setProfile(samples, p1, p2, samplePixels);
+    lineProfileWidget->show();
+    lineProfileWidget->raise();
 }
 
 void FITSView::togglePixelGrid()

@@ -31,6 +31,9 @@ class FITSLabel : public QLabel
         bool getMouseButtonDown();
         void updatePersistentRoiLabel(const QRect &roiGeometry);
 
+        /** Remove the line drawn by the line-profile tool, if any. */
+        void clearProfileLine();
+
     public Q_SLOTS:
         void setRubberBand(QRect rect);
         void showRubberBand(bool on);
@@ -42,6 +45,7 @@ class FITSLabel : public QLabel
         virtual void mouseReleaseEvent(QMouseEvent *e) override;
         virtual void mouseDoubleClickEvent(QMouseEvent *e) override;
         virtual void leaveEvent(QEvent *e) override;
+        virtual void paintEvent(QPaintEvent *event) override;
 
     private Q_SLOTS:
         void handleImageDataUpdated();
@@ -65,6 +69,13 @@ class FITSLabel : public QLabel
         QRubberBand *roiRB;
         QPoint prevPoint;
 
+        // Line-profile tool: the dragged line is kept (in image coordinates) and drawn as an
+        // arrow, so the plot's X axis can be related to the direction it was measured in.
+        bool m_profileLineActive { false };
+        bool m_hasProfileLine { false };
+        QPoint m_profileLineStart;
+        QPoint m_profileLineEnd;
+
 
     Q_SIGNALS:
         void newStatus(const QString &msg, FITSBar id);
@@ -73,5 +84,6 @@ class FITSLabel : public QLabel
         void markerSelected(int x, int y);
         void rectangleSelected(QPoint p1, QPoint p2, bool refreshCenter);
         void circleSelected(QPoint p1, QPoint p2);
+        void lineSelected(QPoint p1, QPoint p2);
         void mouseOverPixel(int x, int y);
 };
