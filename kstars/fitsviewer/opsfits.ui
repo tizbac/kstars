@@ -335,6 +335,58 @@
          </layout>
         </widget>
        </item>
+       <item>
+        <widget class="QGroupBox" name="noImageBox">
+         <property name="title">
+          <string>Placeholder Image</string>
+         </property>
+         <layout class="QVBoxLayout" name="noImageLayout">
+          <property name="leftMargin">
+           <number>3</number>
+          </property>
+          <property name="topMargin">
+           <number>3</number>
+          </property>
+          <property name="rightMargin">
+           <number>3</number>
+          </property>
+          <property name="bottomMargin">
+           <number>3</number>
+          </property>
+          <property name="spacing">
+           <number>3</number>
+          </property>
+          <item>
+           <widget class="QLabel" name="noImageInfoLabel">
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
+            <property name="text">
+             <string>Image shown wherever KStars displays its built-in &quot;no image&quot; placeholder: the FITS Viewer before the first frame or while a live stack is empty, HiPS source previews, object thumbnails and the image chooser. Leave empty to use the built-in image.</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <layout class="QHBoxLayout" name="noImagePathLayout">
+            <item>
+             <widget class="QLabel" name="noImagePathLabel">
+              <property name="text">
+               <string>Image file:</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="KUrlRequester" name="kcfg_noImagePath">
+              <property name="toolTip">
+               <string>Path to a readable image file (PNG, JPEG, ...) used instead of the built-in no-image placeholder. An empty or invalid path falls back to the built-in placeholder.</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
+       </item>
       </layout>
      </item>
      <item>
@@ -556,4 +608,11 @@
  </widget>
  <resources/>
  <connections/>
+ <customwidgets>
+  <customwidget>
+   <class>KUrlRequester</class>
+   <extends>QWidget</extends>
+   <header>kurlrequester.h</header>
+  </customwidget>
+ </customwidgets>
 </ui>

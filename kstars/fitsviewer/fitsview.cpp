@@ -275,7 +275,7 @@ FITSView::FITSView(QWidget * parent, FITSMode fitsMode, FITSScale filterType)
         selectCursor); //This is the default mode because the Focus and Align FitsViews should not be in dragMouse mode
 
     noImageLabel = new QLabel();
-    noImage.load(":/images/noimage.png");
+    noImage.load(KSUtils::noImagePath());
     noImageLabel->setPixmap(noImage);
     noImageLabel->setAlignment(Qt::AlignCenter);
     setWidget(noImageLabel);
@@ -431,7 +431,7 @@ void FITSView::initStack()
     });
     m_StackMonitor->hide();
 
-    QString noImage = ":/images/noimage.png";
+    QString noImage = KSUtils::noImagePath();
     fitsWatcher.setFuture(m_ImageData->loadFromFile(noImage));
 }
 
@@ -499,7 +499,7 @@ void FITSView::loadStack(const QStringList &inDir, const StackData &params)
     connect(m_ImageData.data(), &FITSData::addStackMon, m_StackMonitor, &StackMonitor::addSubs);
     connect(m_ImageData.data(), &FITSData::updateStackMon, m_StackMonitor, &StackMonitor::updateSubs);
 
-    QString noImage = ":/images/noimage.png";
+    QString noImage = KSUtils::noImagePath();
     fitsWatcher.setFuture(m_ImageData->loadFromFile(noImage));
 
     // Wait for the noimage.png placeholder to finish loading before starting the
@@ -537,7 +537,7 @@ void FITSView::stackReady(const bool cancelled)
     if (!cancelled)
     {
         if(m_ImageData->isStackedImageEmpty())
-            fitsWatcher.setFuture(m_ImageData->loadFromFile(":/images/noimage.png"));
+            fitsWatcher.setFuture(m_ImageData->loadFromFile(KSUtils::noImagePath()));
         else
         {
             Q_EMIT updateStackSNR(m_ImageData->getStackSNR());
@@ -557,7 +557,7 @@ void FITSView::stackFailed(const QString &reason)
     // wrong — the exact same "stuck in Progressing" symptom a directory-matching
     // bug elsewhere was found to also cause.
     qCWarning(KSTARS_FITS) << "Live stack failed:" << reason;
-    fitsWatcher.setFuture(m_ImageData->loadFromFile(":/images/noimage.png"));
+    fitsWatcher.setFuture(m_ImageData->loadFromFile(KSUtils::noImagePath()));
     Q_EMIT resetStack(false);
 }
 
@@ -566,7 +566,7 @@ void FITSView::clearData()
     if (!noImageLabel)
     {
         noImageLabel = new QLabel();
-        noImage.load(":/images/noimage.png");
+        noImage.load(KSUtils::noImagePath());
         noImageLabel->setPixmap(noImage);
         noImageLabel->setAlignment(Qt::AlignCenter);
     }
@@ -692,7 +692,7 @@ bool FITSView::processData()
 
     // For livestacking the noimage is displayed first each time a stack is started
     // or if there are no subs to stack... so treat these situations as a first load
-    if (mode == FITS_LIVESTACKING && m_ImageData->filename() == ":/images/noimage.png")
+    if (mode == FITS_LIVESTACKING && m_ImageData->filename() == KSUtils::noImagePath())
         firstLoad = true;
 
     // Rescale to fits window on first load
@@ -706,7 +706,7 @@ bool FITSView::processData()
             return false;
         }
 
-        if (mode != FITS_LIVESTACKING || m_ImageData->filename() != ":/images/noimage.png")
+        if (mode != FITS_LIVESTACKING || m_ImageData->filename() != KSUtils::noImagePath())
             firstLoad = false;
     }
     else
@@ -755,7 +755,7 @@ bool FITSView::processData()
     if (mode == FITS_LIVESTACKING && m_LiveStackWebcast && m_LiveStackWebcast->isListening())
     {
         // Safety: check if it's the "no image" placeholder
-        if (m_ImageData && m_ImageData->filename() != ":/images/noimage.png")
+        if (m_ImageData && m_ImageData->filename() != KSUtils::noImagePath())
         {
             // Pull the processed image - stretched, etc.
             QImage liveView = getDisplayImage();

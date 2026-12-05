@@ -311,7 +311,7 @@ void ThumbnailPicker::slotUnsetImage()
     //  }
 
     QPixmap noImage;
-    noImage.load(":/images/noimage.png");
+    noImage.load(KSUtils::noImagePath());
     Image = new QPixmap(noImage.scaled(thumbWidth, thumbHeight, Qt::KeepAspectRatio, Qt::FastTransformation));
 
     ui->EditButton->setEnabled(false);

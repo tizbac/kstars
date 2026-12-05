@@ -11,6 +11,7 @@
 #include "addlinkdialog.h"
 #include "kspaths.h"
 #include "ksnotification.h"
+#include "ksutils.h"
 #include "kstarsdata.h"
 #include "observinglist.h"
 #include "skymap.h"
@@ -1174,7 +1175,7 @@ void DetailDialog::showThumbnail()
     }
 
     if (!found)
-        Thumbnail->load(":/images/noimage.png");
+        Thumbnail->load(KSUtils::noImagePath());
 
     *Thumbnail = Thumbnail->scaled(Data->Image->width(), Data->Image->height(),
                                    Qt::KeepAspectRatio, Qt::FastTransformation);

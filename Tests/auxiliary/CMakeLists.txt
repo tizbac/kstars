@@ -100,3 +100,8 @@ target_include_directories( testcdsmirrors PRIVATE ${kstars_SOURCE_DIR}/kstars )
 TARGET_LINK_LIBRARIES( testcdsmirrors ${TEST_LIBRARIES} )
 ADD_TEST( NAME TestCDSMirrors COMMAND testcdsmirrors )
 SET_TESTS_PROPERTIES( TestCDSMirrors PROPERTIES LABELS "stable" )
+
+ADD_EXECUTABLE( testnoimagepath testnoimagepath.cpp )
+TARGET_LINK_LIBRARIES( testnoimagepath ${TEST_LIBRARIES})
+ADD_TEST( NAME TestNoImagePath COMMAND testnoimagepath )
+SET_TESTS_PROPERTIES( TestNoImagePath PROPERTIES LABELS "stable")
