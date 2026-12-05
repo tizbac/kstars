@@ -12,6 +12,7 @@
 
 #include "fitsdata.h"
 #include "fitslabel.h"
+#include "flat3dviewer.h"
 #include "hips/hipsfinder.h"
 #include "kstarsdata.h"
 
@@ -2713,6 +2714,18 @@ void FITSView::showArtificialFlatResult(const ArtificialFlatResult &result)
     QPushButton *closeButton = new QPushButton(i18n("Close"), dialog);
     connect(closeButton, &QPushButton::clicked, dialog, &QDialog::close);
     buttons->addStretch();
+#ifdef HAVE_QTGRAPHS
+    QPushButton *view3DButton = new QPushButton(i18n("3D View..."), dialog);
+    connect(view3DButton, &QPushButton::clicked, this, [this, result]()
+    {
+        // Parented to the view, not the result dialog, so it survives closing the dialog.
+        auto *viewer = new Flat3DViewer(this);
+        viewer->setFlat(result);
+        viewer->show();
+        viewer->raise();
+    });
+    buttons->addWidget(view3DButton);
+#endif
     buttons->addWidget(saveButton);
     buttons->addWidget(closeButton);
     layout->addLayout(buttons);

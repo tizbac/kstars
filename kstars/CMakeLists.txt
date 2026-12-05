@@ -526,6 +526,7 @@ if (CFITSIO_FOUND)
 
     if (Qt6Graphs_FOUND AND Qt6GraphsWidgets_FOUND)
         set(fits_SRCS ${fits_SRCS} fitsviewer/starprofileviewer.cpp)
+        set(fits_SRCS ${fits_SRCS} fitsviewer/flat3dviewer.cpp)
     endif()
 
     set (fits2_SRCS
