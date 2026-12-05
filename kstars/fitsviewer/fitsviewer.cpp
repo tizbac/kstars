@@ -32,6 +32,12 @@
 #include <KMessageBox>
 #include <KToolBar>
 #include <knotification.h>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFont>
+#include <QFormLayout>
+#include <QLabel>
+#include <QSpinBox>
 
 #include <fits_debug.h>
 
@@ -363,6 +369,13 @@ FITSViewer::FITSViewer(QWidget *parent, Mode mode, const QString &stackDirectory
         i18n("Drag a line on the image to plot the intensity of its pixels, from the line start (X = 0) to its end (X = max) — for quick uncalibrated spectroscopy"));
     action->setCheckable(true);
     connect(action, &QAction::triggered, this, &FITSViewer::toggleLineProfile);
+
+    action = actionCollection()->addAction("artificial_flat");
+    action->setIcon(QIcon::fromTheme("artificial-flat", QIcon(":/icons/artificial_flat.svg")));
+    action->setText(i18n("Artificial Flat..."));
+    action->setToolTip(
+        i18n("Compute a flat-field image with the stars removed from the current frame — the frame must be taken where there are no known nebulae"));
+    connect(action, &QAction::triggered, this, &FITSViewer::artificialFlat);
 
 
     int filterCounter = 1;
@@ -1893,6 +1906,67 @@ void FITSViewer::toggleLineProfile()
 
     currentView->toggleLineProfile();
     updateButtonStatus("line_profile", i18n("Line Profile"), currentView->isLineProfileShown());
+}
+
+void FITSViewer::artificialFlat()
+{
+    if (m_Tabs.empty())
+        return;
+
+    QSharedPointer<FITSView> currentView;
+    if (!getCurrentView(currentView))
+        return;
+
+    const QSharedPointer<FITSData> data = currentView->imageData();
+    if (!data || data->width() == 0)
+    {
+        KMessageBox::information(this, i18n("The artificial flat is computed from the image currently "
+                                            "displayed — open an image first."));
+        return;
+    }
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(i18n("Artificial Flat"));
+    QFormLayout form(&dialog);
+
+    QSpinBox *gridX = new QSpinBox(&dialog);
+    gridX->setRange(2, 256);
+    gridX->setValue(16);
+    QSpinBox *gridY = new QSpinBox(&dialog);
+    gridY->setRange(2, 256);
+    gridY->setValue(16);
+
+    form.addRow(i18n("Grid points (width):"), gridX);
+    form.addRow(i18n("Grid points (height):"), gridY);
+
+    QLabel *how = new QLabel(
+        i18n("Stars are detected in the frame and every grid cell they fall into is excluded; the flat is "
+         "built from the remaining cells (median per cell) and interpolated across the gaps — an image "
+         "with the stars removed. Save it as a FITS flat and use it e.g. as the Live Stacker master flat."),
+        &dialog);
+    how->setWordWrap(true);
+    form.addRow(how);
+
+    QLabel *warning = new QLabel(
+        i18n("The photo for this must be taken where there are no known nebulae: the flat assumes every "
+         "smooth structure in the frame is illumination or pixel sensitivity, so nebulae would be baked "
+         "into it as if they were sensitivity structure."),
+        &dialog);
+    warning->setWordWrap(true);
+    QFont warningFont = warning->font();
+    warningFont.setBold(true);
+    warning->setFont(warningFont);
+    form.addRow(warning);
+
+    QDialogButtonBox buttonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, Qt::Horizontal, &dialog);
+    connect(&buttonBox, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(&buttonBox, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form.addRow(&buttonBox);
+
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    currentView->computeArtificialFlat(gridX->value(), gridY->value());
 }
 
 void FITSViewer::nextTab()
