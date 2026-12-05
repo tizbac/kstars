@@ -82,7 +82,22 @@ GUIManager::GUIManager(QWidget *parent) : QWidget(parent, Qt::Window)
 
     mainLayout->addLayout(buttonLayout);
 
-    connect(closeB, SIGNAL(clicked()), this, SLOT(close()));
+    connect(closeB, &QPushButton::clicked, this, [this]()
+    {
+        if (property("embeddedInMainWindow").toBool())
+        {
+            KStars *ks = KStars::Instance();
+
+            if (ks != nullptr)
+                ks->closeMainWindowTab(this);
+            else
+                hide();
+        }
+        else
+        {
+            close();
+        }
+    });
     connect(clearB, SIGNAL(clicked()), this, SLOT(clearLog()));
 
     if (qgetenv("KDE_FULL_SESSION") != "true")
@@ -142,6 +157,9 @@ void GUIManager::closeEvent(QCloseEvent * /*event*/)
 
 void GUIManager::hideEvent(QHideEvent * /*event*/)
 {
+    if (property("embeddedInMainWindow").toBool())
+        return;
+
     if (qgetenv("KDE_FULL_SESSION") != "true")
         Options::setINDIWindowGeometry(QString::fromLatin1(saveGeometry().toBase64()));
 
@@ -156,8 +174,18 @@ void GUIManager::hideEvent(QHideEvent * /*event*/)
 
 void GUIManager::showEvent(QShowEvent * /*event*/)
 {
-    QAction *a = KStars::Instance()->actionCollection()->action("show_control_panel");
+    KStars *ks = KStars::Instance();
+
+    if (ks == nullptr)
+        return;
+
+    QAction *a = ks->actionCollection()->action("show_control_panel");
     a->setChecked(true);
+
+    // In tabbed main window mode the panel belongs to the main window instead of
+    // popping out as an independent window.
+    if (!property("embeddedInMainWindow").toBool() && ks->mainWindowTabsEnabled())
+        ks->attachINDIPanelTab();
 }
 
 /*********************************************************************
@@ -187,6 +215,16 @@ void GUIManager::updateStatus(bool toggle_behavior)
 
     if (showINDIPanel->isChecked())
     {
+        KStars *ks = KStars::Instance();
+
+        // In the tabbed main window the panel belongs to the main window instead of popping
+        // out as an independent window.
+        if (ks != nullptr && ks->mainWindowTabsEnabled())
+        {
+            ks->attachINDIPanelTab();
+            return;
+        }
+
         raise();
         activateWindow();
         showNormal();
@@ -250,7 +288,26 @@ void GUIManager::removeClient(ClientManager *cm)
     }
 
     if (clients.size() == 0)
-        hide();
+    {
+        if (property("embeddedInMainWindow").toBool())
+        {
+            KStars *ks = KStars::Instance();
+
+            if (ks != nullptr)
+            {
+                QAction *showINDIPanel = ks->actionCollection()->action("show_control_panel");
+
+                if (showINDIPanel != nullptr)
+                    showINDIPanel->setChecked(false);
+
+                ks->closeMainWindowTab(this);
+            }
+        }
+        else
+        {
+            hide();
+        }
+    }
 }
 
 void GUIManager::removeDevice(const QString &name)

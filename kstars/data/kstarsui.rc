@@ -49,6 +49,7 @@
                 <Action name="zoom_set" />
                 <Separator />
                 <Action name="fullscreen" />
+                <Action name="main_window_tabs" />
                 <Separator />
                 <Action name="coordsys" />
                 <Action name="mirror_skymap" />

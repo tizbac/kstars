@@ -631,6 +631,9 @@ void Manager::closeEvent(QCloseEvent * event)
 
 void Manager::hideEvent(QHideEvent * /*event*/)
 {
+    if (property("embeddedInMainWindow").toBool())
+        return;
+
     if (qgetenv("KDE_FULL_SESSION") != "true")
         Options::setEkosGeometry(QString::fromLatin1(saveGeometry().toBase64()));
     else
@@ -767,8 +770,11 @@ void Manager::help()
 
 void Manager::showEvent(QShowEvent * /*event*/)
 {
-    QAction * a = KStars::Instance()->actionCollection()->action("show_ekos");
-    a->setChecked(true);
+    if (!property("embeddedInMainWindow").toBool())
+    {
+        QAction * a = KStars::Instance()->actionCollection()->action("show_ekos");
+        a->setChecked(true);
+    }
 
     // Just show the profile wizard ONCE per session
     if (profileWizardLaunched == false && profiles.count() == 1)

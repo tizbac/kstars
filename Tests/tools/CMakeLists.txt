@@ -38,3 +38,8 @@ target_include_directories( testscriptbuilder PRIVATE ${CMAKE_SOURCE_DIR}/kstars
 TARGET_LINK_LIBRARIES( testscriptbuilder ${TEST_LIBRARIES} )
 ADD_TEST( NAME ScriptBuilderTest COMMAND testscriptbuilder )
 SET_TESTS_PROPERTIES( ScriptBuilderTest PROPERTIES LABELS "stable" TIMEOUT 600 )
+ADD_EXECUTABLE( test_mainwindowtabmanager test_mainwindowtabmanager.cpp )
+target_include_directories( test_mainwindowtabmanager PRIVATE ${CMAKE_SOURCE_DIR}/kstars )
+TARGET_LINK_LIBRARIES( test_mainwindowtabmanager ${TEST_LIBRARIES} )
+ADD_TEST( NAME MainWindowTabManagerTest COMMAND test_mainwindowtabmanager )
+SET_TESTS_PROPERTIES( MainWindowTabManagerTest PROPERTIES LABELS "stable" TIMEOUT 600 )

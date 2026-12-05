@@ -279,6 +279,24 @@ void KStars::slotINDIToolBar()
 
     if (a == actionCollection()->action("show_control_panel"))
     {
+        if (mainWindowTabsEnabled())
+        {
+            if (a->isChecked())
+                attachINDIPanelTab();
+            else if (GUIManager::hasInstance() && GUIManager::Instance()->isVisible())
+                closeMainWindowTab(GUIManager::Instance());
+            else
+            {
+                // The toggle is left checked when the panel is created (Options::showINDIwindowInitially)
+                // even though nothing is on screen yet, so the first click has to show the panel
+                // rather than "hide" a panel that was never shown.
+                a->setChecked(true);
+                attachINDIPanelTab();
+            }
+
+            return;
+        }
+
         if (a->isChecked())
         {
             GUIManager::Instance()->raise();
@@ -290,6 +308,15 @@ void KStars::slotINDIToolBar()
     }
     else if (a == actionCollection()->action("show_ekos"))
     {
+        if (mainWindowTabsEnabled())
+        {
+            if (a->isChecked())
+                attachEkosTab();
+            else if (Ekos::Manager::hasInstance())
+                detachMainWindowTab(Ekos::Manager::Instance());
+            return;
+        }
+
         if (a->isChecked())
         {
             Ekos::Manager::Instance()->raise();
@@ -328,6 +355,25 @@ void KStars::slotINDIToolBar()
     }
     else if (a == actionCollection()->action("show_fits_viewer"))
     {
+        if (mainWindowTabsEnabled() && Options::mainWindowTabsFITSViewer())
+        {
+            if (a->isChecked())
+            {
+                if (!m_GenericFITSViewer.isNull())
+                    attachFITSViewerTab(m_GenericFITSViewer);
+                else if (!m_FITSViewers.isEmpty())
+                    attachFITSViewerTab(m_FITSViewers.first());
+            }
+            else
+            {
+                if (!m_GenericFITSViewer.isNull())
+                    detachMainWindowTab(m_GenericFITSViewer.get());
+                else if (!m_FITSViewers.isEmpty())
+                    detachMainWindowTab(m_FITSViewers.first().get());
+            }
+            return;
+        }
+
         if (m_FITSViewers.isEmpty())
         {
             a->setEnabled(false);
@@ -737,6 +783,22 @@ void KStars::slotINDIPanel()
         }
     }
 #endif
+    if (mainWindowTabsEnabled())
+    {
+        QAction *showINDIPanel = actionCollection()->action("show_control_panel");
+        if (showINDIPanel != nullptr)
+            showINDIPanel->setChecked(true);
+
+        GUIManager::Instance()->updateStatus(false);
+
+        // updateStatus() unchecks the action and reports an error when no device is running.
+        // In that case there is nothing to embed, and attaching would only create an empty tab.
+        if (showINDIPanel != nullptr && showINDIPanel->isChecked())
+            attachINDIPanelTab();
+
+        return;
+    }
+
     GUIManager::Instance()->updateStatus(true);
 #endif
 }
@@ -819,6 +881,12 @@ void KStars::slotEkos()
         }
     }
 #endif
+
+    if (mainWindowTabsEnabled())
+    {
+        attachEkosTab();
+        return;
+    }
 
     if (Ekos::Manager::Instance()->isVisible() &&
             Ekos::Manager::Instance()->isActiveWindow())
@@ -1324,6 +1392,10 @@ void KStars::slotOpenFITS()
 {
 #ifdef HAVE_CFITSIO
     auto fv = createFITSViewer();
+
+    if (mainWindowTabsEnabled() && Options::mainWindowTabsFITSViewer())
+        attachFITSViewerTab(fv);
+
     fv->openFile();
 #endif
 }
@@ -1351,6 +1423,10 @@ void KStars::slotBlink()
 {
 #ifdef HAVE_CFITSIO
     auto fv = createFITSViewer();
+
+    if (mainWindowTabsEnabled() && Options::mainWindowTabsFITSViewer())
+        attachFITSViewerTab(fv);
+
     fv->blink();
 #endif
 }
@@ -1358,6 +1434,16 @@ void KStars::slotBlink()
 void KStars::slotStack()
 {
 #if defined(HAVE_CFITSIO)
+    if (mainWindowTabsEnabled() && !Options::liveStackerOwnProcess())
+    {
+        ensureLiveStackerTab();
+
+        if (!m_LiveStackerViewer.isNull())
+            m_LiveStackerViewer->stack();
+
+        return;
+    }
+
     if (Options::liveStackerOwnProcess())
     {
         // Fire up Live Stacker as a separate process
