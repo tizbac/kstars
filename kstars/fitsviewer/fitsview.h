@@ -19,6 +19,8 @@
 #include "starprofileviewer.h"
 #endif
 
+#include "lineprofileviewer.h"
+
 #include <QColor>
 #include <QFutureWatcher>
 #include <QPixmap>
@@ -57,7 +59,7 @@ class FITSView : public QScrollArea
         explicit FITSView(QWidget *parent = nullptr, FITSMode fitsMode = FITS_NORMAL, FITSScale filterType = FITS_NONE);
         virtual ~FITSView() override;
 
-        typedef enum {dragCursor, selectCursor, scopeCursor, crosshairCursor } CursorMode;
+        typedef enum {dragCursor, selectCursor, scopeCursor, crosshairCursor, lineCursor } CursorMode;
 
         /**
          * @brief loadFITS Loads FITS data and displays it in a FITSView frame
@@ -287,6 +289,10 @@ class FITSView : public QScrollArea
         {
             return showStarProfile;
         }
+        bool isLineProfileShown()
+        {
+            return cursorMode == FITSView::lineCursor;
+        }
         // Floating toolbar
         void createFloatingToolBar();
 
@@ -382,6 +388,9 @@ class FITSView : public QScrollArea
         Q_SCRIPTABLE void toggleStarProfile();
         Q_SCRIPTABLE void viewStarProfile();
 
+        // Line profile (drag a line on the image to plot its intensity profile)
+        Q_SCRIPTABLE void toggleLineProfile();
+
         Q_SCRIPTABLE void centerTelescope();
 
         Q_SCRIPTABLE void toggleStretch();
@@ -391,6 +400,7 @@ class FITSView : public QScrollArea
         virtual void processMarkerSelection(int x, int y);
         void processHighlight(int x, int y);
         void processCircle(QPoint p1, QPoint p2);
+        void processLineSelection(QPoint p1, QPoint p2);
 
         void move3DTrackingBox(int x, int y);
         void resizeTrackingBox(int newSize);
@@ -563,6 +573,10 @@ class FITSView : public QScrollArea
 #ifdef HAVE_QTGRAPHS
         QPointer<StarProfileViewer> starProfileWidget;
 #endif
+
+        // Line Profile Viewer
+        QPointer<LineProfileViewer> lineProfileWidget;
+        CursorMode lineToolPreviousMode { dragCursor };
 
         // Stretching preset.
         int m_AutoStretchPreset = 1;

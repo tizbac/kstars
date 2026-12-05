@@ -153,6 +153,42 @@ class FITSData : public QObject
         uint8_t const *getImageBuffer() const;
         uint8_t *getWritableImageBuffer();
 
+        /**
+         * @brief Sample the image intensity along a line, for quick uncalibrated spectral profiles.
+         *
+         * One sample per pixel of line length: @p start maps to the first sample (plot X = 0) and
+         * @p end to the last one, so the sample order follows the line direction. Values are read
+         * from the working image buffer in its native data type; multi-channel images are combined
+         * to luminance (Rec. 601 weights).
+         * @param start Line start point, in image pixels
+         * @param end Line end point, in image pixels
+         * @param samplePixels If not null, receives the sampled pixel coordinate for each value
+         * @return Intensity samples; empty if no image is loaded
+         */
+        QVector<double> lineProfile(const QPoint &start, const QPoint &end, QVector<QPoint> *samplePixels = nullptr) const;
+
+        /**
+         * @brief Pure sampling core behind lineProfile(): reads typed pixel values along a line.
+         *
+         * The buffer layout is the one m_ImageBuffer uses: planar channels, each plane width*height
+         * samples of @p bytesPerPixel bytes, row-major, values of type @p dataType (a fitsio type
+         * such as TUSHORT).
+         * @param buffer Pixel data; a null or empty buffer yields an empty result
+         * @param width Image width in pixels
+         * @param height Image height in pixels
+         * @param channels Number of planar channels
+         * @param bytesPerPixel Size of one sample in bytes
+         * @param dataType fitsio data type of the samples (TBYTE, TUSHORT, ...)
+         * @param start Line start point, in image pixels (clamped to the image)
+         * @param end Line end point, in image pixels (clamped to the image)
+         * @param samplePixels If not null, receives the sampled pixel coordinate for each value
+         * @return Intensity samples, one per pixel of line length
+         */
+        static QVector<double> sampleLineProfile(const uint8_t *buffer, uint32_t width, uint32_t height,
+                uint32_t channels, uint32_t bytesPerPixel, int dataType,
+                const QPoint &start, const QPoint &end,
+                QVector<QPoint> *samplePixels = nullptr);
+
         ////////////////////////////////////////////////////////////////////////////////////////
         ////////////////////////////////////////////////////////////////////////////////////////
         /// Statistics Functions.
