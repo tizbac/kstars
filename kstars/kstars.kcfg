@@ -1986,6 +1986,11 @@
       <label>Live Stacking Webcast throttle in milliseconds</label>
       <default>5000</default>
    </entry>
+   <entry name="noImagePath" type="Url">
+      <label>Custom placeholder image shown when no image is available.</label>
+      <whatsthis>Image file displayed wherever KStars shows its built-in no-image placeholder: the FITS Viewer before the first frame or while a live stack is empty, HiPS source previews, object thumbnails and the image chooser. Leave empty to use the built-in placeholder. The path must point to a readable image file (e.g. PNG or JPEG); anything else falls back to the built-in placeholder.</whatsthis>
+      <default></default>
+   </entry>
    </group>
    <group name="WISettings">
       <entry name="BortleClass" type="UInt">

@@ -9,6 +9,7 @@
 #include "previewrenderer.h"
 #include "ekos/auxiliary/solverutils.h"
 #include "ekos/auxiliary/stellarsolverprofile.h"
+#include "auxiliary/ksutils.h"
 #include "Options.h"
 
 #include <fits_debug.h>
@@ -42,7 +43,7 @@ void StackController::start(const QStringList &inDir, const StackData &params)
     // still-in-flight loadFromFile() thread is inside calculateStats() — a race that
     // corrupts fptr and crashes cfitsio. Loading a placeholder first and waiting for it
     // to finish avoids that race.
-    QString noImage = QStringLiteral(":/images/noimage.png");
+    QString noImage = KSUtils::noImagePath();
     m_FitsWatcher.setFuture(m_ImageData->loadFromFile(noImage));
     m_FitsWatcher.waitForFinished();
 

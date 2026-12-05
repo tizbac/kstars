@@ -14,6 +14,7 @@
 #include "auxiliary/screencapture.h"
 #include "auxiliary/thememanager.h"
 #include "auxiliary/cdsmirrors.h"
+#include "auxiliary/ksutils.h"
 #include "catalogscomponent.h"
 #include "constellationboundarylines.h"
 #include "dialogs/detaildialog.h"
@@ -1260,7 +1261,7 @@ void ImagingPlanner::initialize()
 
     // Initialize image and catalog section
     m_NoImagePixmap =
-        QPixmap(":/images/noimage.png").scaled(ui->ImagePreview->width(), ui->ImagePreview->height(), Qt::KeepAspectRatio,
+        QPixmap(KSUtils::noImagePath()).scaled(ui->ImagePreview->width(), ui->ImagePreview->height(), Qt::KeepAspectRatio,
             Qt::FastTransformation);
     setDefaultImage();
     connect(ui->LoadCatalogButton, &QPushButton::clicked, this, &ImagingPlanner::loadCatalogViaMenu);

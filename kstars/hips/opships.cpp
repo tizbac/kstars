@@ -15,6 +15,7 @@
 #include "auxiliary/filedownloader.h"
 #include "auxiliary/kspaths.h"
 #include "auxiliary/cdsmirrors.h"
+#include "auxiliary/ksutils.h"
 #include "kstars_debug.h"
 
 #include <KConfigDialog>
@@ -55,6 +56,9 @@ OpsHIPSCache::OpsHIPSCache() : QFrame(KStars::Instance())
 OpsHIPS::OpsHIPS() : QFrame(KStars::Instance())
 {
     setupUi(this);
+
+    // The .ui ships the built-in placeholder; honour a user-configured one from the start.
+    sourceImage->setPixmap(QPixmap(KSUtils::noImagePath()));
 
     //Get a pointer to the KConfigDialog
     m_ConfigDialog = KConfigDialog::exists("hipssettings");
@@ -229,7 +233,7 @@ void OpsHIPS::previewReady()
     // If less than 1kb then it's junk
     if (previewInfo.size() < 1024)
     {
-        sourceImage->setPixmap(QPixmap(":/images/noimage.png"));
+        sourceImage->setPixmap(QPixmap(KSUtils::noImagePath()));
         QFile::remove(previewFile);
     }
     else
