@@ -356,6 +356,14 @@ FITSViewer::FITSViewer(QWidget *parent, Mode mode, const QString &stackDirectory
     connect(action, &QAction::triggered, this, &FITSViewer::toggle3DGraph);
 #endif
 
+    action = actionCollection()->addAction("line_profile");
+    action->setIcon(QIcon::fromTheme("line-profile", QIcon(":/icons/line_profile.svg")));
+    action->setText(i18n("Line Profile"));
+    action->setToolTip(
+        i18n("Drag a line on the image to plot the intensity of its pixels, from the line start (X = 0) to its end (X = max) — for quick uncalibrated spectroscopy"));
+    action->setCheckable(true);
+    connect(action, &QAction::triggered, this, &FITSViewer::toggleLineProfile);
+
 
     int filterCounter = 1;
 
@@ -954,6 +962,7 @@ void FITSViewer::tabFocusUpdated(int currentIndex)
     if (getCurrentView(currentView))
     {
         updateButtonStatus("toggle_3D_graph", i18n("currentView 3D Graph"), currentView->isStarProfileShown());
+        updateButtonStatus("line_profile", i18n("Line Profile"), currentView->isLineProfileShown());
         updateButtonStatus("view_crosshair", i18n("Cross Hairs"), currentView->isCrosshairShown());
         updateButtonStatus("view_clipping", i18n("Clipping"), currentView->isClippingShown());
         updateButtonStatus("view_eq_grid", i18n("Equatorial Gridlines"), currentView->isEQGridShown());
@@ -1871,6 +1880,19 @@ void FITSViewer::toggle3DGraph()
 
     currentView->toggleStarProfile();
     updateButtonStatus("toggle_3D_graph", i18n("View 3D Graph"), currentView->isStarProfileShown());
+}
+
+void FITSViewer::toggleLineProfile()
+{
+    if (m_Tabs.empty())
+        return;
+
+    QSharedPointer<FITSView> currentView;
+    if (!getCurrentView(currentView))
+        return;
+
+    currentView->toggleLineProfile();
+    updateButtonStatus("line_profile", i18n("Line Profile"), currentView->isLineProfileShown());
 }
 
 void FITSViewer::nextTab()

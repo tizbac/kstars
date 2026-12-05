@@ -60,8 +60,10 @@
 #include <libxisf.h>
 #endif
 
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstring>
 #if defined(__GLIBC__)
 #include <malloc.h>
 #endif
@@ -7893,6 +7895,111 @@ void FITSData::setImageBuffer(uint8_t * buffer)
 {
     delete[] m_ImageBuffer;
     m_ImageBuffer = buffer;
+}
+
+namespace
+{
+// Rec. 601 luminance weights, used to combine colour channels into a single intensity.
+constexpr double s_lumaWeights[3] = {0.299, 0.587, 0.114};
+
+// Read one sample of a planar buffer: channel planes of width*height samples, row-major.
+template < typename T >
+double readPlanarSample(const uint8_t *buffer, size_t planeSamples, size_t pixel, uint32_t bytesPerPixel, uint32_t channel)
+{
+    T value {};
+    memcpy(&value, buffer + (channel * planeSamples + pixel) * bytesPerPixel, sizeof(T));
+    return static_cast < double > (value);
+}
+
+template < typename T >
+QVector < double > sampleLineProfileTyped(const uint8_t *buffer, uint32_t width, uint32_t height, uint32_t channels,
+        uint32_t bytesPerPixel, const QPoint & start, const QPoint & end,
+        QVector < QPoint > *samplePixels)
+{
+    QVector < double > samples;
+    const size_t planeSamples = static_cast < size_t > (width) * height;
+    const double dx           = end.x() - start.x();
+    const double dy           = end.y() - start.y();
+    // One sample per pixel of arc length, evenly spread from start (X = 0) to end (X = max).
+    const int count = static_cast < int > (std::lround(std::hypot(dx, dy))) + 1;
+    samples.reserve(count);
+
+    const uint32_t colorChannels = std::min < uint32_t > (channels, 3);
+    for (int i = 0; i < count; ++i)
+    {
+        const double t = (count > 1) ? static_cast < double > (i) / (count - 1) : 0.0;
+        const int x    = std::clamp(static_cast < int > (std::lround(start.x() + dx * t)), 0, static_cast < int > (width) - 1);
+        const int y    = std::clamp(static_cast < int > (std::lround(start.y() + dy * t)), 0, static_cast < int > (height) - 1);
+
+        if (samplePixels != nullptr)
+            samplePixels->append(QPoint(x, y));
+
+        const size_t pixel = static_cast < size_t > (y) * width + x;
+        if (channels <= 1)
+        {
+            samples.append(readPlanarSample < T > (buffer, planeSamples, pixel, bytesPerPixel, 0));
+        }
+        else
+        {
+            double luma = 0.0;
+            for (uint32_t c = 0; c < colorChannels; ++c)
+                luma += s_lumaWeights[c] * readPlanarSample < T > (buffer, planeSamples, pixel, bytesPerPixel, c);
+            samples.append(luma);
+        }
+    }
+    return samples;
+}
+} // namespace
+
+QVector < double > FITSData::sampleLineProfile(const uint8_t *buffer, uint32_t width, uint32_t height, uint32_t channels,
+        uint32_t bytesPerPixel, int dataType, const QPoint &start, const QPoint &end,
+        QVector < QPoint > *samplePixels)
+{
+    if (buffer == nullptr || width == 0 || height == 0 || channels == 0 || bytesPerPixel == 0)
+        return {};
+
+    switch (dataType)
+    {
+        case TBYTE:
+            return sampleLineProfileTyped < uint8_t > (buffer, width, height, channels, bytesPerPixel, start, end, samplePixels);
+        case TSHORT:
+            return sampleLineProfileTyped < int16_t > (buffer, width, height, channels, bytesPerPixel, start, end, samplePixels);
+        case TUSHORT:
+            return sampleLineProfileTyped < uint16_t > (buffer, width, height, channels, bytesPerPixel, start, end, samplePixels);
+        case TLONG:
+            return sampleLineProfileTyped < int32_t > (buffer, width, height, channels, bytesPerPixel, start, end, samplePixels);
+        case TULONG:
+            return sampleLineProfileTyped < uint32_t > (buffer, width, height, channels, bytesPerPixel, start, end, samplePixels);
+        case TFLOAT:
+            return sampleLineProfileTyped < float > (buffer, width, height, channels, bytesPerPixel, start, end, samplePixels);
+        case TLONGLONG:
+            return sampleLineProfileTyped < int64_t > (buffer, width, height, channels, bytesPerPixel, start, end, samplePixels);
+        case TDOUBLE:
+            return sampleLineProfileTyped < double > (buffer, width, height, channels, bytesPerPixel, start, end, samplePixels);
+        default:
+            return sampleLineProfileTyped < uint8_t > (buffer, width, height, channels, bytesPerPixel, start, end, samplePixels);
+    }
+}
+
+QVector < double > FITSData::lineProfile(const QPoint &start, const QPoint &end, QVector < QPoint > *samplePixels) const
+{
+    if (m_ImageBuffer == nullptr || m_Statistics.width == 0 || m_Statistics.height == 0)
+        return {};
+
+    // Lock the mutex whilst the Live Stacker is changing the stack buffer, so sampling cannot
+    // read a buffer being replaced — the same scheme loadFromBuffer() uses.
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    std::unique_ptr < QMutexLocker < QMutex >> locker;
+    if (m_Mode == FITS_LIVESTACKING)
+        locker = std::make_unique < QMutexLocker < QMutex >>(&m_DataMutex);
+#else
+    QScopedPointer < QMutexLocker > locker;
+    if (m_Mode == FITS_LIVESTACKING)
+        locker.reset(new QMutexLocker(&m_DataMutex));
+#endif
+
+    return sampleLineProfile(m_ImageBuffer, m_Statistics.width, m_Statistics.height, m_Statistics.channels,
+                             m_Statistics.bytesPerPixel, m_Statistics.dataType, start, end, samplePixels);
 }
 
 bool FITSData::checkDebayerFITS()

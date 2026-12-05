@@ -19,6 +19,11 @@
 #include "skymap.h"
 #include "ksnotification.h"
 #include <QGuiApplication>
+#include <QPainter>
+#include <QPaintEvent>
+#include <QPolygonF>
+#include <algorithm>
+#include <cmath>
 
 #ifdef HAVE_INDI
 #include "basedevice.h"
@@ -88,6 +93,13 @@ bool FITSLabel::getMouseButtonDown()
     return mouseButtonDown;
 }
 
+void FITSLabel::clearProfileLine()
+{
+    m_profileLineActive = false;
+    m_hasProfileLine    = false;
+    update();
+}
+
 /**
 This method was added to make the panning function work.
 If the mouse button is released, it resets mouseButtonDown variable and the mouse cursor.
@@ -101,6 +113,19 @@ void FITSLabel::mouseReleaseEvent(QMouseEvent *e)
 
     m_p2.setX(x);//record second point for selection Rectangle
     m_p2.setY(y);
+
+    // Line-profile tool: finish the drag and hand the measured line to the view, which plots
+    // the intensity profile (X = 0 at the start point, X = max at the arrowhead).
+    if (m_profileLineActive)
+    {
+        m_profileLineActive = false;
+        m_profileLineEnd    = QPoint(std::clamp(static_cast<int>(x), 0, static_cast<int>(m_Width) - 1),
+                                     std::clamp(static_cast<int>(y), 0, static_cast<int>(m_Height) - 1));
+        m_hasProfileLine = true;
+        update();
+        Q_EMIT lineSelected(m_profileLineStart, m_profileLineEnd);
+        return;
+    }
 
     if (view->getCursorMode() == FITSView::dragCursor)
     {
@@ -146,6 +171,67 @@ void FITSLabel::leaveEvent(QEvent *e)
     Q_EMIT mouseOverPixel(-1, -1);
 }
 
+void FITSLabel::paintEvent(QPaintEvent *event)
+{
+    QLabel::paintEvent(event);
+
+    if (!m_hasProfileLine || view == nullptr)
+        return;
+
+    const float scale = view->getCurrentZoom() / ZOOM_DEFAULT;
+    const QPointF start(m_profileLineStart.x() * scale, m_profileLineStart.y() * scale);
+    const QPointF end(m_profileLineEnd.x() * scale, m_profileLineEnd.y() * scale);
+
+    // The line is drawn as an arrow from the start point to the end point, so the direction
+    // the profile was measured in stays visible: the plot's X axis runs from 0 (the dot at
+    // the start) to max (the arrowhead at the end). The black under-stroke keeps it visible
+    // on bright as well as dark images.
+    const QPointF dir = end - start;
+    const double length = std::hypot(dir.x(), dir.y());
+
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    constexpr double headLength = 12.0; // screen pixels, independent of the image zoom
+    constexpr double headWidth  = 8.0;
+
+    if (length < 1.0)
+    {
+        // Degenerate (single-pixel) line: just mark the point.
+        painter.setPen(QPen(Qt::black, 1));
+        painter.setBrush(Qt::yellow);
+        painter.drawEllipse(start, 4, 4);
+        return;
+    }
+
+    const QPointF unit = dir / length;
+    const QPointF perp(-unit.y(), unit.x());
+    const QPointF base = end - unit * headLength;
+
+    // Shaft: dark outline first, then the yellow stroke on top.
+    QPen outline(Qt::black, 4);
+    outline.setCapStyle(Qt::RoundCap);
+    painter.setPen(outline);
+    painter.drawLine(start, base);
+
+    QPen stroke(Qt::yellow, 2);
+    stroke.setCapStyle(Qt::RoundCap);
+    painter.setPen(stroke);
+    painter.drawLine(start, base);
+
+    // Arrowhead at the end point.
+    QPolygonF arrowHead;
+    arrowHead << end << (base + perp * (headWidth / 2.0)) << (base - perp * (headWidth / 2.0));
+    painter.setPen(QPen(Qt::black, 1));
+    painter.setBrush(Qt::yellow);
+    painter.drawPolygon(arrowHead);
+
+    // Dot at the start point: this end is X = 0 in the profile plot.
+    painter.setPen(QPen(Qt::black, 1));
+    painter.setBrush(Qt::yellow);
+    painter.drawEllipse(start, 3.5, 3.5);
+}
+
 /**
 I added some things to the top of this method to allow panning and Scope slewing to function.
 If you are in the dragMouse mode and the mousebutton is pressed, The method checks the difference
@@ -170,6 +256,14 @@ void FITSLabel::mouseMoveEvent(QMouseEvent *e)
 
     double x = round(QtCompat::mouseX(e) / scale);
     double y = round(QtCompat::mouseY(e) / scale);
+
+    // Line-profile tool: track the dragged end point; paintEvent() redraws the arrow.
+    if (m_profileLineActive && (e->buttons() & Qt::LeftButton))
+    {
+        m_profileLineEnd = QPoint(std::clamp(static_cast<int>(x), 0, static_cast<int>(m_Width) - 1),
+                                  std::clamp(static_cast<int>(y), 0, static_cast<int>(m_Height) - 1));
+        update();
+    }
 
     //Panning
     if (e->modifiers() != Qt::ShiftModifier  && view->getCursorMode() == FITSView::dragCursor && mouseButtonDown  )
@@ -394,6 +488,19 @@ void FITSLabel::mousePressEvent(QMouseEvent *e)
     prevscale = scale;
     x = KSUtils::clamp(x, 1.0, m_Width);
     y = KSUtils::clamp(y, 1.0, m_Height);
+
+    // Line-profile tool: start a new line drag. The early return keeps the press from also
+    // panning, selecting a point or querying catalog objects.
+    if (e->buttons() & Qt::LeftButton && view->getCursorMode() == FITSView::lineCursor)
+    {
+        m_profileLineActive = true;
+        m_hasProfileLine    = true;
+        m_profileLineStart  = QPoint(std::clamp(static_cast<int>(x), 0, static_cast<int>(m_Width) - 1),
+                                     std::clamp(static_cast<int>(y), 0, static_cast<int>(m_Height) - 1));
+        m_profileLineEnd = m_profileLineStart;
+        update();
+        return;
+    }
 
     if(e->buttons() & Qt::LeftButton && view->getCursorMode() == FITSView::dragCursor)
     {
