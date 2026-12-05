@@ -173,6 +173,7 @@ class FITSViewer : public KXmlGuiWindow
         void togglePixelGrid();
         void toggle3DGraph();
         void toggleLineProfile();
+        void artificialFlat();
         void toggleHiPSOverlay();
         void starProfileButtonOff();
         void centerTelescope();
