@@ -55,6 +55,9 @@ class TestArtificialFlat : public QObject
         /** @brief The writer produces a readable float FITS with IMAGETYP=FLAT */
         void testSaveWritesFits();
 
+        /** @brief sampleSurface() downsamples evenly, keeps the edges and picks the channel */
+        void testSurfaceSampling();
+
         /** @brief The preview is a stretched 8-bit image of the right format and size */
         void testPreview();
 
@@ -431,6 +434,94 @@ void TestArtificialFlat::testSaveWritesFits()
     QVERIFY(rgbFile.open(QIODevice::ReadOnly));
     QVERIFY2(rgbFile.size() >= 2880 + 3LL * w * h * 4, qPrintable(QString("size %1").arg(rgbFile.size())));
     rgbFile.close();
+}
+
+void TestArtificialFlat::testSurfaceSampling()
+{
+    // A fake computed result — sampleSurface() only reads the fields.
+    ArtificialFlatResult result;
+    result.ok = true;
+    result.width = 300;
+    result.height = 200;
+    result.channels.resize(1);
+    result.channels[0].resize(300 * 200);
+    for (uint32_t y = 0; y < 200; ++y)
+    {
+        for (uint32_t x = 0; x < 300; ++x)
+            result.channels[0][static_cast<size_t>(y) * 300 + x] = static_cast<float>(x) + 0.001f * y;
+    }
+
+    QVector<int> columns;
+    QVector<int> rows;
+    QVector<QVector<float>> values;
+    ArtificialFlat::sampleSurface(result, -1, 128, columns, rows, values);
+
+    // Step = ceil(300/128) = 3: columns 0,3,...,297 plus the last column 299;
+    // rows: step = ceil(200/128) = 2: 0,2,...,198 plus the last row 199.
+    QCOMPARE(columns.first(), 0);
+    QCOMPARE(columns.last(), 299);
+    QCOMPARE(columns.size(), 101);
+    QCOMPARE(rows.first(), 0);
+    QCOMPARE(rows.last(), 199);
+    QCOMPARE(rows.size(), 101);
+
+    QCOMPARE(values.size(), rows.size());
+    for (int j = 0; j < rows.size(); ++j)
+    {
+        QCOMPARE(values[j].size(), columns.size());
+        for (int i = 0; i < columns.size(); ++i)
+        {
+            const float expected = static_cast<float>(columns[i]) + 0.001f * static_cast<float>(rows[j]);
+            QVERIFY2(std::abs(values[j][i] - expected) < 1e-4f,
+                     qPrintable(QString("(%1,%2): %3 vs %4")
+                                .arg(columns[i])
+                                .arg(rows[j])
+                                .arg(values[j][i])
+                                .arg(expected)));
+        }
+    }
+
+    // A small limit downsamples further and still spans the frame.
+    ArtificialFlat::sampleSurface(result, 0, 4, columns, rows, values);
+    QCOMPARE(columns.size(), 5); // step 75: 0,75,150,225 + 299
+    QCOMPARE(columns.last(), 299);
+    QCOMPARE(rows.size(), 5); // step 50: 0,50,100,150 + 199
+    QCOMPARE(rows.last(), 199);
+
+    // Colour flats: per-channel selection and Rec. 601 luminance.
+    ArtificialFlatResult colour;
+    colour.ok = true;
+    colour.width = 4;
+    colour.height = 4;
+    colour.channels.resize(3);
+    for (auto &channel : colour.channels)
+        channel.resize(16);
+    for (int p = 0; p < 16; ++p)
+    {
+        colour.channels[0][p] = 100.0f;
+        colour.channels[1][p] = 50.0f;
+        colour.channels[2][p] = 25.0f;
+    }
+
+    const float luma = 0.299f * 100.0f + 0.587f * 50.0f + 0.114f * 25.0f;
+    ArtificialFlat::sampleSurface(colour, -1, 128, columns, rows, values);
+    QCOMPARE(columns.size(), 4);
+    QCOMPARE(rows.size(), 4);
+    QVERIFY2(std::abs(values[0][0] - luma) < 1e-4f, qPrintable(QString("luma %1").arg(values[0][0])));
+
+    ArtificialFlat::sampleSurface(colour, 1, 128, columns, rows, values);
+    QCOMPARE(values[0][0], 50.0f);
+
+    // An out-of-range channel on a colour flat falls back to luminance.
+    ArtificialFlat::sampleSurface(colour, 7, 128, columns, rows, values);
+    QVERIFY2(std::abs(values[0][0] - luma) < 1e-4f, qPrintable(QString("luma %1").arg(values[0][0])));
+
+    // An uncomputed result yields nothing.
+    const ArtificialFlatResult bad;
+    ArtificialFlat::sampleSurface(bad, -1, 128, columns, rows, values);
+    QVERIFY(columns.isEmpty());
+    QVERIFY(rows.isEmpty());
+    QVERIFY(values.isEmpty());
 }
 
 void TestArtificialFlat::testPreview()

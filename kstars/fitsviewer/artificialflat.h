@@ -85,4 +85,20 @@ class ArtificialFlat
          * @param maxWidth The preview is scaled down to this width, keeping the aspect ratio
          */
         static QImage makePreview(const ArtificialFlatResult & result, int maxWidth = 900);
+
+        /**
+         * @brief Downsample a flat for surface/3D plotting: evenly spaced sample indices per axis
+         *        (the last column/row is always included) plus the selected channel's values at
+         *        those samples.
+         * @param result A computed flat
+         * @param channel For a colour flat: 0..2 selects R/G/B, -1 combines the planes to Rec. 601
+         *        luminance; for a mono flat any value selects the only channel
+         * @param maxSamplesPerSide Upper bound for the number of samples per axis (at least 2)
+         * @param columnIndices Sampled column (x) indices, out
+         * @param rowIndices Sampled row (y) indices, out
+         * @param values values[j][i] is the intensity of column columnIndices[i], row rowIndices[j], out
+         */
+        static void sampleSurface(const ArtificialFlatResult & result, int channel, int maxSamplesPerSide,
+                                  QVector<int>  &columnIndices, QVector<int>  &rowIndices,
+                                  QVector<QVector<float>> & values);
 };

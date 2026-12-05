@@ -506,3 +506,55 @@ QImage ArtificialFlat::makePreview(const ArtificialFlatResult &result, int maxWi
         image = image.scaledToWidth(maxWidth, Qt::SmoothTransformation);
     return image;
 }
+
+void ArtificialFlat::sampleSurface(const ArtificialFlatResult &result, int channel, int maxSamplesPerSide,
+                                   QVector<int> &columnIndices, QVector<int> &rowIndices,
+                                   QVector<QVector<float>> &values)
+{
+    columnIndices.clear();
+    rowIndices.clear();
+    values.clear();
+
+    if (!result.ok || result.channels.isEmpty() || result.width == 0 || result.height == 0)
+        return;
+
+    const uint32_t w = result.width;
+    const uint32_t h = result.height;
+    const int limit = std::max(2, maxSamplesPerSide);
+
+    // Evenly spaced indices with a step that keeps the sample count at or below the limit; the
+    // last column/row is always sampled so the surface spans the whole frame.
+    auto buildIndices = [limit](uint32_t extent, QVector<int> &indices)
+    {
+        const int step = std::max(1, (static_cast<int>(extent) + limit - 1) / limit);
+        for (int i = 0; i < static_cast<int>(extent); i += step)
+            indices.append(i);
+        if (indices.isEmpty() || indices.last() != static_cast<int>(extent) - 1)
+            indices.append(static_cast<int>(extent) - 1);
+    };
+    buildIndices(w, columnIndices);
+    buildIndices(h, rowIndices);
+
+    // A colour flat can be shown per channel or as luminance; a mono flat has one channel.
+    const bool colour = (result.channels.size() == 3);
+    const int ch = colour ? ((channel >= 0 && channel < 3) ? channel : -1) : 0;
+
+    values.resize(rowIndices.size());
+    for (int j = 0; j < rowIndices.size(); ++j)
+    {
+        values[j].resize(columnIndices.size());
+        for (int i = 0; i < columnIndices.size(); ++i)
+        {
+            const size_t p = static_cast<size_t>(rowIndices[j]) * w + columnIndices[i];
+            if (ch == -1)
+            {
+                values[j][i] = 0.299f * result.channels[0][p] + 0.587f * result.channels[1][p] +
+                               0.114f * result.channels[2][p];
+            }
+            else
+            {
+                values[j][i] = result.channels[ch][p];
+            }
+        }
+    }
+}
