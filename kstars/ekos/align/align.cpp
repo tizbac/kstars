@@ -84,6 +84,16 @@ Align::Align(const QSharedPointer<ProfileInfo> &activeProfile) : m_ActiveProfile
 {
     setupUi(this);
 
+    // The plate solve panel's sections collapse independently, accordion style; each one's
+    // minimized state is kept in the settings.
+    TelescopeCoordMinimizeWidget->setupUI(Options::alignHideTelescopeCoordinates(),
+                                          &Options::setAlignHideTelescopeCoordinates);
+    SolutionCoordMinimizeWidget->setupUI(Options::alignHideSolutionCoordinates(),
+                                         &Options::setAlignHideSolutionCoordinates);
+    PlateSolveOptionsMinimizeWidget->setupUI(Options::alignHidePlateSolveOptions(),
+            &Options::setAlignHidePlateSolveOptions);
+    SolverModeMinimizeWidget->setupUI(Options::alignHideSolverMode(), &Options::setAlignHideSolverMode);
+
     qRegisterMetaType<Ekos::AlignState>("Ekos::AlignState");
     qDBusRegisterMetaType<Ekos::AlignState>();
 
@@ -256,6 +266,31 @@ Align::Align(const QSharedPointer<ProfileInfo> &activeProfile) : m_ActiveProfile
     connectSettings();
 
     setupOpticalTrainManager();
+}
+
+void Align::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+
+    if (!m_SplitterSeeded)
+    {
+        m_SplitterSeeded = true;
+        // The left panel lives in a scroll area now; a QScrollArea's size hint does not follow
+        // its content, so seed the splitter with the panel's natural width once the first layout
+        // pass is done, and let the right side take all the extra space.
+        QTimer::singleShot(0, this, [this]()
+        {
+            const int natural = layoutWidget->sizeHint().width();
+            const int total = mainSplitter->width();
+            const int leftWidth = qMin(natural, qMax(200, total - 250));
+            if (leftWidth > 0 && total > leftWidth)
+            {
+                mainSplitter->setStretchFactor(0, 0);
+                mainSplitter->setStretchFactor(1, 1);
+                mainSplitter->setSizes({leftWidth, total - leftWidth});
+            }
+        });
+    }
 }
 
 Align::~Align()

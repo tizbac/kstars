@@ -2941,6 +2941,22 @@
          <label>Use currently selected filter in alignment mode.</label>
          <default>false</default>
       </entry>      
+      <entry name="AlignHideTelescopeCoordinates" type="Bool">
+         <label>Keep the Telescope Coordinates section of the plate solve panel collapsed.</label>
+         <default>true</default>
+      </entry>
+      <entry name="AlignHideSolutionCoordinates" type="Bool">
+         <label>Keep the Solution Coordinates section of the plate solve panel collapsed.</label>
+         <default>false</default>
+      </entry>
+      <entry name="AlignHidePlateSolveOptions" type="Bool">
+         <label>Keep the Plate Solve Capture Options section of the plate solve panel collapsed.</label>
+         <default>true</default>
+      </entry>
+      <entry name="AlignHideSolverMode" type="Bool">
+         <label>Keep the Solver Mode section of the plate solve panel collapsed.</label>
+         <default>true</default>
+      </entry>
       <entry name="AstrometryUseRotator" type="Bool">
          <whatsthis>Use rotator when performing load and slew.</whatsthis>
          <default>true</default>
