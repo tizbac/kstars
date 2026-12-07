@@ -46,3 +46,8 @@ ADD_EXECUTABLE( test_align_pointing_settings test_align_pointing_settings.cpp )
 TARGET_LINK_LIBRARIES( test_align_pointing_settings ${TEST_LIBRARIES})
 ADD_TEST( NAME AlignPointingSettingsTest COMMAND test_align_pointing_settings )
 SET_TESTS_PROPERTIES( AlignPointingSettingsTest PROPERTIES LABELS "stable")
+
+ADD_EXECUTABLE( test_align_sections test_align_sections.cpp )
+TARGET_LINK_LIBRARIES( test_align_sections ${TEST_LIBRARIES})
+ADD_TEST( NAME AlignSectionsTest COMMAND test_align_sections )
+SET_TESTS_PROPERTIES( AlignSectionsTest PROPERTIES LABELS "stable")
