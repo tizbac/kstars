@@ -42,6 +42,7 @@ class QProgressIndicator;
 class AlignView;
 class FITSViewer;
 class FOV;
+class QShowEvent;
 class StarObject;
 class ProfileInfo;
 class RotatorSettings;
@@ -812,6 +813,9 @@ class Align : public QWidget, public Ui::Align
          */
         void driverTimedout(const QString &deviceName);
 
+    protected:
+        void showEvent(QShowEvent *event) override;
+
     private:
 
         void setupOpticalTrainManager();
@@ -989,6 +993,8 @@ class Align : public QWidget, public Ui::Align
         /// (limits to one retry, gates persisting the correction, and gates the flip-tolerance
         /// heuristic in checkIfRotationRequired() from swallowing an in-flight retry).
         bool m_RotatorParityRetried { false };
+        /// Whether the main splitter has been seeded with the left panel's natural width yet
+        bool m_SplitterSeeded { false };
         /// Solver iterations count
         uint8_t solverIterations { 0 };
         /// Was solving with scale off used?
