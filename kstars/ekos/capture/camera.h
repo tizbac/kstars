@@ -350,7 +350,9 @@ class Camera : public QWidget, public Ui::Camera
 
         /**
          * @brief captureDirectory The directory the active sequence job writes captured frames to.
-         * Falls back to the configured capture directory when no job is active yet.
+         * Resolves the placeholder format's subdirectories (e.g. the default
+         * <directory>/<target>/<type>/<filter>) from the job's save signature. Falls back to the
+         * configured capture directory when no job is active yet.
          */
         QString captureDirectory();
 
