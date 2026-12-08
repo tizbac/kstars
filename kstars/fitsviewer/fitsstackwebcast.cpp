@@ -134,6 +134,7 @@ bool LiveStackWebcast::listen(uint16_t port)
     {
         m_port = port;
         qCDebug(KSTARS_FITS) << "LiveStack Webcast listening on port" << port;
+        Q_EMIT listeningChanged(true);
         return true;
     }
 
@@ -143,7 +144,9 @@ bool LiveStackWebcast::listen(uint16_t port)
 
 void LiveStackWebcast::stop()
 {
-    if (m_tcpServer && m_tcpServer->isListening())
+    const bool wasListening = m_tcpServer && m_tcpServer->isListening();
+
+    if (wasListening)
     {
         m_tcpServer->close();
 
@@ -152,12 +155,19 @@ void LiveStackWebcast::stop()
             if (socket) socket->disconnectFromHost();
     }
 
+    // Sever the clients while this object is intact: their destruction must not deliver
+    // signals to a half-destroyed webcast (see severClientSockets()).
+    severClientSockets();
+
     m_galleryCache.clear();
     m_subscribedClients.clear();
     m_slugToPath.clear();
     m_lastUpdateTimes.clear();
     m_metaCache.clear();
     m_lobbySubscribers.clear();
+
+    if (wasListening)
+        Q_EMIT listeningChanged(false);
 }
 
 bool LiveStackWebcast::isListening() const
@@ -176,12 +186,12 @@ void LiveStackWebcast::setStackingActive(const bool active, const QString &newPa
 }
 
 void LiveStackWebcast::processIncomingStack(const QString &sourcePath, const LiveStackMetadata &meta,
-        const QImage &image)
+        const QImage &image, const bool force)
 {
     SigPipeBlocker blocker;
 
     // Throttle check
-    if (m_lastBroadcastTimer.isValid() && m_lastBroadcastTimer.elapsed() < m_throttleMs)
+    if (!force && m_lastBroadcastTimer.isValid() && m_lastBroadcastTimer.elapsed() < m_throttleMs)
         return;
 
     m_lastBroadcastTimer.restart();
@@ -241,6 +251,7 @@ void LiveStackWebcast::resetSession()
         it.next();
         it.key()->disconnectFromHost();
     }
+    severClientSockets();
     m_galleryCache.clear();
     m_subscribedClients.clear();
     m_slugToPath.clear();
@@ -453,6 +464,9 @@ void LiveStackWebcast::handleNewConnection()
         if (!socket)
             continue;
 
+        // Track the socket so it can be severed while this object is still intact
+        m_clientSockets.append(QPointer<QTcpSocket>(socket));
+
         // Ensure the socket is cleaned up when the client leaves
         connect(socket, &QTcpSocket::disconnected, this, &LiveStackWebcast::clientDisconnected);
         connect(socket, &QTcpSocket::disconnected, socket, &QTcpSocket::deleteLater);
@@ -476,7 +490,29 @@ void LiveStackWebcast::clientDisconnected()
         // Remove from Lobby list
         // Note: QSet<QPointer<QTcpSocket>> or QList handles this well
         m_lobbySubscribers.removeOne(socket);
+
+        // Drop the tracked entry (and any already-dead ones)
+        for (int i = m_clientSockets.size() - 1; i >= 0; --i)
+        {
+            if (!m_clientSockets.at(i) || m_clientSockets.at(i).data() == socket)
+                m_clientSockets.removeAt(i);
+        }
     }
+}
+
+void LiveStackWebcast::severClientSockets()
+{
+    for (const QPointer<QTcpSocket> &socket : m_clientSockets)
+    {
+        if (socket)
+        {
+            disconnect(socket.data(), nullptr, this, nullptr);
+            socket->abort();
+            socket->deleteLater();
+        }
+    }
+
+    m_clientSockets.clear();
 }
 
 void LiveStackWebcast::processRequest(QTcpSocket *socket)
@@ -788,8 +824,14 @@ void LiveStackWebcast::sendDashboard(QTcpSocket *socket, const QString &header)
         button { background:#222; color:var(--btn-text); border:1px solid #444; padding:8px 16px; cursor:pointer; border-radius:4px; font-weight:bold; height:40px; margin-left:10px; }
         body.night-vision button { border-color:#500; background:#100; }
 
-        main { flex:1; position:relative; display:flex; justify-content:center; align-items:center; background:#000; overflow:hidden; }
-        #main-image { max-width:100%; max-height:100%; object-fit:contain; }
+        main { flex:1; position:relative; display:flex; justify-content:center; align-items:center; background:#000; overflow:hidden; touch-action:none; }
+        #main-image { max-width:100%; max-height:100%; object-fit:contain; transform-origin:0 0; will-change:transform; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; -webkit-user-drag:none; cursor:grab; }
+        #main-image.dragging { cursor:grabbing; }
+
+        /* ZOOM CONTROLS */
+        .zoom-controls { position:absolute; right:calc(12px + env(safe-area-inset-right)); bottom:12px; z-index:100; display:flex; align-items:center; gap:2px; background:var(--hud-bg); border-radius:6px; padding:4px; backdrop-filter:blur(4px); }
+        .zoom-controls button { height:32px; width:32px; margin-left:0; padding:0; font-size:1.2em; line-height:1; }
+        #zoom-level { min-width:3.4em; text-align:center; font-size:0.85em; color:var(--hud-text); font-family:'Consolas',monospace; }
 
         /* HUD STYLING */
         .hud-overlay-box {
@@ -824,6 +866,7 @@ void LiveStackWebcast::sendDashboard(QTcpSocket *socket, const QString &header)
             .hud-overlay-box { top: calc(70px + env(safe-area-inset-top)); left: 10px; }
             .hud-table td { padding: 2px 6px; font-size: 0.8em; }
             .hud-label { font-size: 0.6em; }
+            .zoom-controls button { height: 28px; width: 28px; font-size: 1em; }
         }
     </style>
 </head>
@@ -840,7 +883,7 @@ void LiveStackWebcast::sendDashboard(QTcpSocket *socket, const QString &header)
     </header>
 
     <main>
-        <img id="main-image" src="/stream?id=%4">
+        <img id="main-image" src="/stream?id=%4" draggable="false" alt="">
         <div class="hud-overlay-box" id="hud-box">
             <table class="hud-table">
                 <tr><td class="hud-label">Object</td><td id="d-name">--</td></tr>
@@ -850,6 +893,12 @@ void LiveStackWebcast::sendDashboard(QTcpSocket *socket, const QString &header)
                 <tr><td class="hud-label">Constellation</td><td id="d-const">--</td></tr>
                 <tr><td class="hud-label">Stack</td><td id="d-stack">--</td></tr>
             </table>
+        </div>
+        <div class="zoom-controls">
+            <button id="zoom-out" title="Zoom out">&#8722;</button>
+            <span id="zoom-level">100%</span>
+            <button id="zoom-in" title="Zoom in">+</button>
+            <button id="zoom-reset" title="Reset zoom">&#8634;</button>
         </div>
     </main>
 
@@ -892,6 +941,141 @@ void LiveStackWebcast::sendDashboard(QTcpSocket *socket, const QString &header)
             const isNight = document.body.classList.toggle('night-vision');
             localStorage.setItem('nv', isNight ? 'true' : 'false');
         };
+
+        /* ZOOM & PAN: wheel + drag on desktop, pinch + drag on touch screens */
+        const vp = document.querySelector('main');
+        const img = document.getElementById('main-image');
+        const zoomLabel = document.getElementById('zoom-level');
+        const MIN_SCALE = 1, MAX_SCALE = 8;
+        let scale = 1, tx = 0, ty = 0;
+        let lastToggle = 0;
+
+        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+        function apply() {
+            const bx = img.offsetLeft, by = img.offsetTop;
+            const w = scale * img.offsetWidth, h = scale * img.offsetHeight;
+            // Keep the image inside the viewport when it is smaller than the viewport, and
+            // covering it when it is larger, so panning can never lose it.
+            const loX = Math.min(-bx, vp.clientWidth - w - bx), hiX = Math.max(-bx, vp.clientWidth - w - bx);
+            const loY = Math.min(-by, vp.clientHeight - h - by), hiY = Math.max(-by, vp.clientHeight - h - by);
+            tx = clamp(tx, loX, hiX);
+            ty = clamp(ty, loY, hiY);
+            img.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + scale + ')';
+            zoomLabel.textContent = Math.round(scale * 100) + '%';
+        }
+
+        function zoomAt(vx, vy, factor) {
+            const ns = clamp(scale * factor, MIN_SCALE, MAX_SCALE);
+            if (ns === scale) return;
+            const bx = img.offsetLeft, by = img.offsetTop;
+            // Pin the material point under (vx, vy) in place while the scale changes.
+            tx = vx - bx - ns * ((vx - bx - tx) / scale);
+            ty = vy - by - ns * ((vy - by - ty) / scale);
+            scale = ns;
+            apply();
+        }
+
+        function resetZoom() { scale = 1; tx = 0; ty = 0; apply(); }
+
+        function toggleZoom(vx, vy) {
+            lastToggle = Date.now();
+            if (scale > 1) resetZoom();
+            else zoomAt(vx, vy, 2.5);
+        }
+
+        vp.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const r = vp.getBoundingClientRect();
+            const dy = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+            // Trackpad pinches arrive as wheel events with ctrlKey: make them snappier.
+            zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.002)));
+        }, { passive: false });
+
+        vp.addEventListener('dblclick', (e) => {
+            if (Date.now() - lastToggle < 500) return; // already handled as a touch double-tap
+            const r = vp.getBoundingClientRect();
+            toggleZoom(e.clientX - r.left, e.clientY - r.top);
+        });
+
+        /* Pointer-based panning + two-finger pinch */
+        const pointers = new Map();
+        let pinchDist = 0, lastMid = null, lastTap = 0, tapX = 0, tapY = 0;
+
+        vp.addEventListener('pointerdown', (e) => {
+            if (e.target.closest('.zoom-controls')) return;
+            vp.setPointerCapture(e.pointerId);
+            pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            img.classList.add('dragging');
+
+            if (pointers.size === 1 && e.pointerType === 'touch') {
+                const now = Date.now();
+                if (now - lastTap < 300 && Math.hypot(e.clientX - tapX, e.clientY - tapY) < 30) {
+                    lastTap = 0;
+                    const r = vp.getBoundingClientRect();
+                    toggleZoom(e.clientX - r.left, e.clientY - r.top);
+                    pointers.clear();
+                    img.classList.remove('dragging');
+                    return;
+                }
+                lastTap = now; tapX = e.clientX; tapY = e.clientY;
+            }
+
+            if (pointers.size === 2) {
+                const pts = [...pointers.values()];
+                pinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+                lastMid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+            }
+        });
+
+        vp.addEventListener('pointermove', (e) => {
+            const p = pointers.get(e.pointerId);
+            if (!p) return;
+
+            if (pointers.size === 1) {
+                // Dragging only pans once zoomed in; at fit-to-screen there is nowhere to go.
+                if (scale > 1) {
+                    tx += e.clientX - p.x;
+                    ty += e.clientY - p.y;
+                    apply();
+                }
+                p.x = e.clientX; p.y = e.clientY;
+            } else if (pointers.size === 2) {
+                p.x = e.clientX; p.y = e.clientY;
+                const r = vp.getBoundingClientRect();
+                const pts = [...pointers.values()];
+                const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+                const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+                if (lastMid && scale > 1) {
+                    tx += mid.x - lastMid.x;
+                    ty += mid.y - lastMid.y;
+                }
+                lastMid = mid;
+                if (pinchDist > 0 && dist > 0)
+                    zoomAt(mid.x - r.left, mid.y - r.top, dist / pinchDist);
+                else
+                    apply();
+                pinchDist = dist;
+            }
+        });
+
+        const endPointer = (e) => {
+            pointers.delete(e.pointerId);
+            if (pointers.size < 2) { pinchDist = 0; lastMid = null; }
+            if (pointers.size === 0) img.classList.remove('dragging');
+        };
+        vp.addEventListener('pointerup', endPointer);
+        vp.addEventListener('pointercancel', endPointer);
+
+        // A long press would otherwise open the image's context menu on touch screens.
+        vp.addEventListener('contextmenu', (e) => e.preventDefault());
+
+        document.getElementById('zoom-in').onclick = () => zoomAt(vp.clientWidth / 2, vp.clientHeight / 2, 1.4);
+        document.getElementById('zoom-out').onclick = () => zoomAt(vp.clientWidth / 2, vp.clientHeight / 2, 1 / 1.4);
+        document.getElementById('zoom-reset').onclick = resetZoom;
+        window.addEventListener('resize', apply);
+        img.addEventListener('load', apply);
+        apply();
 
         const source = new EventSource("/lobby-push");
         source.onmessage = (e) => { try { updateHUD(JSON.parse(e.data)); } catch(err) {} };
