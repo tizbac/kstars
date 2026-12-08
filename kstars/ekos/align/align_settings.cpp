@@ -298,6 +298,24 @@ void Align::refreshOpticalTrain()
 
         opticalTrainCombo->setCurrentText(name);
 
+        // Flush settings that are still debounced for the train we are leaving: switching within
+        // the debounce window would otherwise lose the pending values, or write them to the
+        // train that is being switched to. With no train loaded yet (the combo auto-selects the
+        // first one without running the load), the displayed train owns the pending values —
+        // exactly what settleSettings() assumes.
+        uint32_t pendingOwner = m_CurrentOpticalTrainId;
+        if (pendingOwner == 0)
+        {
+            const int displayed = OpticalTrainManager::Instance()->id(opticalTrainCombo->currentText());
+            pendingOwner = displayed > 0 ? static_cast<uint32_t>(displayed) : 0;
+        }
+        if (m_DebounceTimer.isActive() && pendingOwner != 0 && pendingOwner != id)
+        {
+            m_DebounceTimer.stop();
+            OpticalTrainSettings::Instance()->setOpticalTrainID(pendingOwner);
+            OpticalTrainSettings::Instance()->setOneSetting(OpticalTrainSettings::Align, m_Settings);
+        }
+
         auto scope = OpticalTrainManager::Instance()->getScope(name);
         m_FocalLength = scope["focal_length"].toDouble(-1);
         m_Aperture = scope["aperture"].toDouble(-1);
@@ -340,18 +358,25 @@ void Align::refreshOpticalTrain()
 
         // Load train settings
         OpticalTrainSettings::Instance()->setOpticalTrainID(id);
+        m_CurrentOpticalTrainId = id;
         auto settings = OpticalTrainSettings::Instance()->getOneSetting(OpticalTrainSettings::Align);
-        if (settings.isValid())
+        QVariantMap map = settings.isValid() ? settings.toJsonObject().toVariantMap() : m_GlobalSettings;
+
+        // The pointing offset is a per-train measurement of this train's optical axis: a train
+        // that never measured one starts from zero instead of inheriting the offset another
+        // train measured through the global fallback.
+        if (!settings.isValid() || !map.contains("alignPointingOffsetRA"))
+            map["alignPointingOffsetRA"] = 0.0;
+        if (!settings.isValid() || !map.contains("alignPointingOffsetDE"))
+            map["alignPointingOffsetDE"] = 0.0;
+        if (!settings.isValid() || !map.contains("alignApplyPointingOffset"))
+            map["alignApplyPointingOffset"] = false;
+
+        if (map != m_Settings)
         {
-            auto map = settings.toJsonObject().toVariantMap();
-            if (map != m_Settings)
-            {
-                m_Settings.clear();
-                setAllSettings(map);
-            }
+            m_Settings.clear();
+            setAllSettings(map);
         }
-        else
-            m_Settings = m_GlobalSettings;
 
         // Need to save information used for Mosaic planner
         Options::setTelescopeFocalLength(m_FocalLength);
@@ -360,6 +385,28 @@ void Align::refreshOpticalTrain()
         Options::setCameraWidth(m_CameraWidth);
         Options::setCameraHeight(m_CameraHeight);
     }
+
+    // Mirror the train list in the offset-measurement reference combo. Keep the user's choice
+    // while it still exists; otherwise suggest a train different from the active one.
+    const QString previousReference = alignOffsetReferenceTrain->currentText();
+    alignOffsetReferenceTrain->blockSignals(true);
+    alignOffsetReferenceTrain->clear();
+    alignOffsetReferenceTrain->addItems(OpticalTrainManager::Instance()->getTrainNames());
+    if (alignOffsetReferenceTrain->findText(previousReference) >= 0)
+        alignOffsetReferenceTrain->setCurrentText(previousReference);
+    else
+    {
+        const QString activeTrain = opticalTrainCombo->currentText();
+        for (int i = 0; i < alignOffsetReferenceTrain->count(); ++i)
+        {
+            if (alignOffsetReferenceTrain->itemText(i) != activeTrain)
+            {
+                alignOffsetReferenceTrain->setCurrentIndex(i);
+                break;
+            }
+        }
+    }
+    alignOffsetReferenceTrain->blockSignals(false);
 
     opticalTrainCombo->blockSignals(false);
 }

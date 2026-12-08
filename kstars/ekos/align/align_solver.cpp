@@ -1078,9 +1078,23 @@ void Align::solverFinished(double orientation, double ra, double dec, double pix
     KSNotification::event(QLatin1String("AlignSuccessful"), i18n("Astrometry alignment completed successfully"),
                           KSNotification::Align);
 
-    if (m_measuringOffset)
+    if (m_OffsetMeasureStage == OffsetMeasureStage::ReferenceSolve)
     {
-        m_measuringOffset = false;
+        // The reference train is solved: keep its solution, switch back to the solver train and
+        // solve the same field with it — the mount must not move in between. The GOTO mode stays
+        // at NOTHING until the measurement is complete.
+        m_OffsetReference = m_AlignCoord;
+        m_OffsetMeasureStage = OffsetMeasureStage::SolverSolve;
+
+        appendLogText(i18n("Reference train solved. Switching back to %1 to solve the same field...",
+                           m_OffsetMeasureReturnTrain));
+        opticalTrainCombo->setCurrentText(m_OffsetMeasureReturnTrain);
+        scheduleCaptureAndSolve(alignSettlingTime->value());
+    }
+    else if (m_OffsetMeasureStage == OffsetMeasureStage::SolverSolve)
+    {
+        m_OffsetMeasureStage = OffsetMeasureStage::Inactive;
+        m_OffsetMeasureReturnTrain.clear();
 
         double raArcsec, decArcsec;
         coordinateOffset(m_OffsetReference, m_AlignCoord, raArcsec, decArcsec);
@@ -1177,11 +1191,11 @@ void Align::solverFinished(double orientation, double ra, double dec, double pix
 
 void Align::solverFailed()
 {
-    // A solve started to measure the offset between two optical axes may fail: put the GOTO mode back.
-    if (m_measuringOffset)
+    // A solve started to measure the offset between two optical axes may fail: return to the
+    // solver train and put the GOTO mode back.
+    if (m_OffsetMeasureStage != OffsetMeasureStage::Inactive)
     {
-        m_measuringOffset = false;
-        setSolverAction(m_savedGotoMode);
+        resetOffsetMeasurement(true);
         appendLogText(i18n("The offset measurement solve failed. The pointing offset was not changed."));
     }
 
