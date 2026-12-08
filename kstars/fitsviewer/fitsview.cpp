@@ -770,6 +770,54 @@ bool FITSView::processData()
     return true;
 }
 
+void FITSView::setLiveStackWebcast(LiveStackWebcast *LSWebcast)
+{
+    if (m_LiveStackWebcast == LSWebcast)
+        return;
+
+    if (m_LiveStackWebcast)
+        disconnect(m_LiveStackWebcast, &LiveStackWebcast::listeningChanged, this, nullptr);
+
+    m_LiveStackWebcast = LSWebcast;
+
+    if (m_LiveStackWebcast)
+    {
+        // A webcast that is started (or restarted) while a stack is already running must show
+        // the current image right away instead of a placeholder until the next sub completes.
+        connect(m_LiveStackWebcast, &LiveStackWebcast::listeningChanged, this,
+                [this](const bool listening)
+        {
+            if (listening)
+                refreshLiveStackWebcast();
+        });
+    }
+}
+
+void FITSView::refreshLiveStackWebcast()
+{
+    if (!m_LiveStackWebcast || !m_LiveStackWebcast->isListening())
+        return;
+
+    // Safety: check if it's the "no image" placeholder
+    if (mode != FITS_LIVESTACKING || !m_ImageData || m_ImageData->filename() == QLatin1String(":/images/noimage.png"))
+        return;
+
+    // Pull the processed image - stretched, etc.
+    const QImage liveView = getDisplayImage();
+
+    if (liveView.isNull())
+        return;
+
+    QString stackDir = m_StackDir;
+
+    if (stackDir.isEmpty())
+        stackDir = QFileInfo(m_ImageData->filename()).absolutePath();
+
+    // Force: a webcast restarted inside the throttle window cleared the image cache, and the
+    // seed must not be throttled away.
+    m_LiveStackWebcast->processIncomingStack(stackDir, m_ImageData->getLiveStackMetadata(), liveView, true);
+}
+
 void FITSView::loadInFrame()
 {
     // It can wind up being null if the file is manually deleted.

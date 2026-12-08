@@ -1321,6 +1321,11 @@ void FITSTab::launchLiveStackWebcast()
         webcast->show();
         webcast->raise();
         webcast->activateWindow();
+
+        // The stack may already be running: show its current image right away instead of
+        // waiting for the next sub to complete.
+        if (m_View)
+            m_View->refreshLiveStackWebcast();
     }
 }
 

@@ -47,4 +47,12 @@ ADD_EXECUTABLE( testsolverbenchmark testsolverbenchmark.cpp )
 TARGET_LINK_LIBRARIES( testsolverbenchmark ${TEST_LIBRARIES})
 ADD_TEST( NAME SolverBenchmarkTest COMMAND testsolverbenchmark )
 SET_TESTS_PROPERTIES( SolverBenchmarkTest PROPERTIES LABELS "benchmark")
+ADD_EXECUTABLE( test_livestackwebcast test_livestackwebcast.cpp )
+TARGET_LINK_LIBRARIES( test_livestackwebcast ${TEST_LIBRARIES})
+ADD_CUSTOM_COMMAND( TARGET test_livestackwebcast POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy
+            ${CMAKE_CURRENT_SOURCE_DIR}/m47_sim_stars.fits
+            ${CMAKE_CURRENT_BINARY_DIR}/m47_sim_stars.fits)
+ADD_TEST( NAME LiveStackWebcastTest COMMAND test_livestackwebcast )
+SET_TESTS_PROPERTIES( LiveStackWebcastTest PROPERTIES LABELS "stable")
 endif()

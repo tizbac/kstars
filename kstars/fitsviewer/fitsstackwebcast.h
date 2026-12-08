@@ -70,8 +70,11 @@ class LiveStackWebcast : public QWidget
          * @param sourcePath Path to the source data.
          * @param meta Metadata including exposure time and count.
          * @param image The final stacked image.
+         * @param force Bypass the throttle, e.g. to seed a freshly (re)started webcast with the
+         *        image that is already on screen without waiting for the next sub.
          */
-        void processIncomingStack(const QString &sourcePath, const LiveStackMetadata &meta, const QImage &image);
+        void processIncomingStack(const QString &sourcePath, const LiveStackMetadata &meta, const QImage &image,
+                                  const bool force = false);
 
         /**
          * @brief Resets the session, clearing gallery caches and target history.
@@ -126,6 +129,10 @@ class LiveStackWebcast : public QWidget
          */
         QList<ConnectedViewer> getActiveViewers();
 
+    Q_SIGNALS:
+        /** @brief Emitted when the server starts or stops listening, with the new state. */
+        void listeningChanged(bool listening);
+
     protected:
         /** Intercept the window manager's close signal */
         void closeEvent(QCloseEvent *event) override;
@@ -143,6 +150,15 @@ class LiveStackWebcast : public QWidget
     private:
         /** @brief Cleans up client registration when a socket closes. */
         void clientDisconnected();
+
+        /**
+         * @brief Severs every accepted client socket from this object.
+         *
+         * The sockets are children of the TCP server, so their destruction would otherwise
+         * deliver disconnected() signals to a half-destroyed LiveStackWebcast during teardown.
+         * Called while the object is still intact, before the server goes away.
+         */
+        void severClientSockets();
 
         /** @brief Sends an image update to all clients currently viewing the dashboard. */
         void broadcastImage(const QString &sourcePath, const QImage &image);
@@ -196,6 +212,7 @@ class LiveStackWebcast : public QWidget
         QMap<QString, QDateTime> m_lastUpdateTimes;      // Last update timestamp per target.
         QMap<QString, LiveStackMetadata> m_metaCache;    // Cached stacking metadata.
         QList<QPointer<QTcpSocket>> m_lobbySubscribers;  // SSE subscribers list.
+        QList<QPointer<QTcpSocket>> m_clientSockets;    // Every accepted client socket.
         QMap<QString, QString> m_resolvedNames;          // Cache: IP -> Hostname
         QMap<QString, QString> m_deviceTypeCache;        // Cache: IP -> Device Type
 };

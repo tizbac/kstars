@@ -335,10 +335,16 @@ class FITSView : public QScrollArea
         void emitZoom();
 
         // Live Stack Webcast
-        void setLiveStackWebcast(LiveStackWebcast* LSWebcast)
-        {
-            m_LiveStackWebcast = LSWebcast;
-        }
+        void setLiveStackWebcast(LiveStackWebcast *LSWebcast);
+
+        /**
+         * @brief Push the image currently on screen to the Live Stacker webcast.
+         *
+         * A webcast that is (re)started or re-opened while a stack is already running must show
+         * the current image right away instead of a placeholder until the next sub completes.
+         * Does nothing when no webcast is listening or the view does not show a live stack.
+         */
+        void refreshLiveStackWebcast();
 
     public Q_SLOTS:
         void wheelEvent(QWheelEvent *event) override;
