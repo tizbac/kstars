@@ -376,8 +376,9 @@ class Align : public QWidget, public Ui::Align
         Q_INVOKABLE void slotMeasureOffsetFromMount();
 
         /**
-         * @brief Capture and solve a second image without moving the mount, and set the pointing offset to the
-         * difference between the two solutions.
+         * @brief Measure the pointing offset between two optical axes: plate-solve with the selected
+         * reference train, switch back to the active (solver) train and plate-solve the same field
+         * again — without moving the mount — and store the difference of the two solutions.
          */
         Q_INVOKABLE void slotMeasureOffsetFromSolve();
 
@@ -821,6 +822,10 @@ class Align : public QWidget, public Ui::Align
         void setupOpticalTrainManager();
         void refreshOpticalTrain();
 
+        /// Leave the two-solve offset measurement: optionally return to the train the measurement
+        /// started from and restore the saved GOTO mode (failures and stops).
+        void resetOffsetMeasurement(bool restoreSession);
+
         ////////////////////////////////////////////////////////////////////
         /// Settings
         ////////////////////////////////////////////////////////////////////
@@ -1037,8 +1042,18 @@ class Align : public QWidget, public Ui::Align
         SkyPoint m_TelescopeCoord;
         /// Reference solution used by the two-solve pointing offset measurement
         SkyPoint m_OffsetReference;
-        /// True while a capture and solve is running to measure the offset between two optical axes
-        bool m_measuringOffset { false };
+        /// Stage of the two-solve pointing offset measurement: the reference train is solved
+        /// first, then the active (solver) train; the offset is the difference of the two
+        /// solutions. The mount must not move in between.
+        enum class OffsetMeasureStage
+        {
+            Inactive,
+            ReferenceSolve,
+            SolverSolve
+        };
+        OffsetMeasureStage m_OffsetMeasureStage { OffsetMeasureStage::Inactive };
+        /// The active train to return to after the reference-train solve
+        QString m_OffsetMeasureReturnTrain;
         /// GOTO mode saved while the offset measurement runs
         GotoMode m_savedGotoMode { GOTO_NOTHING };
         /// Set once a plate solve produced a usable solution
@@ -1208,6 +1223,8 @@ class Align : public QWidget, public Ui::Align
         // Settings
         QVariantMap m_Settings;
         QVariantMap m_GlobalSettings;
+        /// The optical train m_Settings currently belongs to (for flushing on a train switch)
+        uint32_t m_CurrentOpticalTrainId { 0 };
 
         bool m_UsedScale = false;
         bool m_UsedPosition = false;

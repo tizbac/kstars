@@ -8,7 +8,9 @@
 
 #include "auxiliary/profileinfo.h"
 #include "ekos/align/align.h"
+#include "ekos/auxiliary/opticaltrainmanager.h"
 #include "ekos/auxiliary/opticaltrainsettings.h"
+#include "ekos/auxiliary/profilesettings.h"
 #include "kstars.h"
 #include "kstarsdata.h"
 #include "Options.h"
@@ -16,6 +18,7 @@
 
 #include <QtTest>
 
+#include <QJsonObject>
 #include <QSignalSpy>
 
 namespace
@@ -26,6 +29,14 @@ double arcsecSeparation(const SkyPoint &a, const SkyPoint &b)
     const double ra = a.ra().deltaAngle(b.ra()).Degrees() * 3600.0 * cos(b.dec().radians());
     const double de = a.dec().deltaAngle(b.dec()).Degrees() * 3600.0;
     return sqrt(ra * ra + de * de);
+}
+
+// Create an optical train with just a name — the same minimal shape the train editor uses.
+void addTestTrain(const QString &name)
+{
+    QJsonObject train;
+    train["name"] = name;
+    Ekos::OpticalTrainManager::Instance()->addOpticalTrain(train);
 }
 }
 
@@ -59,6 +70,13 @@ class TestAlignPointingSettings : public QObject
 
         /** @brief The measured offset is saved with the optical train and restored from it */
         void testOffsetSavedForOpticalTrain();
+
+        /** @brief Settings still debounced when the train changes are flushed to the train being left */
+        void testPendingSettingsFlushedOnTrainSwitch();
+
+        /** @brief A train that never measured an offset starts from zero instead of inheriting
+         * another train's offset, and switching back restores its own */
+        void testOffsetIsPerTrainOnSwitch();
 
     private:
         QSharedPointer<ProfileInfo> m_Profile;
@@ -207,6 +225,64 @@ void TestAlignPointingSettings::testOffsetSavedForOpticalTrain()
 
     SkyPoint solution(18.0, 60.0);
     QVERIFY(arcsecSeparation(align.applyPointingOffset(solution), solution) > 1.0);
+}
+
+void TestAlignPointingSettings::testPendingSettingsFlushedOnTrainSwitch()
+{
+    Ekos::Align align(m_Profile);
+    // The train-switch handler writes the profile settings; production initializes them through
+    // the Ekos manager, the test has to do it explicitly.
+    Ekos::ProfileSettings::Instance()->setProfile(m_Profile);
+    Ekos::OpticalTrainManager::Instance()->setProfile(m_Profile);
+    addTestTrain("Flush A");
+    addTestTrain("Flush B");
+
+    // Load train A like the UI does once a train is selected: point the profile at it and let
+    // the manager's updated() signal run the refresh.
+    const uint32_t idA = Ekos::OpticalTrainManager::Instance()->id("Flush A");
+    Ekos::ProfileSettings::Instance()->setOneSetting(Ekos::ProfileSettings::AlignOpticalTrain, idA);
+    addTestTrain("Flush C");
+    QCOMPARE(align.opticalTrainCombo->currentText(), QStringLiteral("Flush A"));
+
+    // Measure, but do not settle: the write is debounced by half a second.
+    align.setPointingOffset(30.0, -10.0);
+
+    // Switch immediately, like a user who measures and then changes train: the pending value
+    // must land in the train being left, not be lost or written to the wrong one.
+    align.opticalTrainCombo->setCurrentText("Flush B");
+
+    Ekos::OpticalTrainSettings::Instance()->setOpticalTrainID(idA);
+    const QVariantMap stored =
+        Ekos::OpticalTrainSettings::Instance()->getOneSetting(Ekos::OpticalTrainSettings::Align).toMap();
+    QCOMPARE(stored.value("alignPointingOffsetRA").toDouble(), 30.0);
+    QCOMPARE(stored.value("alignPointingOffsetDE").toDouble(), -10.0);
+}
+
+void TestAlignPointingSettings::testOffsetIsPerTrainOnSwitch()
+{
+    Ekos::Align align(m_Profile);
+    Ekos::ProfileSettings::Instance()->setProfile(m_Profile);
+    Ekos::OpticalTrainManager::Instance()->setProfile(m_Profile);
+    addTestTrain("PerTrain A");
+    addTestTrain("PerTrain B");
+
+    align.opticalTrainCombo->setCurrentText("PerTrain A");
+    align.setPointingOffset(120.5, -45.2);
+    // Flush the debounced write so the assertion does not depend on the timer.
+    align.settleSettings();
+
+    // Train B never measured an offset: switching to it must show zeros, not the offset another
+    // train measured (or a stale global value left behind by earlier tests).
+    align.opticalTrainCombo->setCurrentText("PerTrain B");
+    QCOMPARE(align.alignPointingOffsetRA->value(), 0.0);
+    QCOMPARE(align.alignPointingOffsetDE->value(), 0.0);
+    QVERIFY(!align.alignApplyPointingOffset->isChecked());
+
+    // ... and switching back restores train A's measured offset.
+    align.opticalTrainCombo->setCurrentText("PerTrain A");
+    QCOMPARE(align.alignPointingOffsetRA->value(), 120.5);
+    QCOMPARE(align.alignPointingOffsetDE->value(), -45.2);
+    QVERIFY(align.alignApplyPointingOffset->isChecked());
 }
 
 QTEST_MAIN(TestAlignPointingSettings)
