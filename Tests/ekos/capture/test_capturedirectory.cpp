@@ -36,6 +36,15 @@ class TestCaptureDirectory : public QObject
 
         /** @brief A job without a local directory falls back to the configured one */
         void testJobWithoutLocalDirectory();
+
+        /** @brief The signature's target/type subdirectory wins over the job's base directory */
+        void testActiveJobSignatureDirectory();
+
+        /** @brief A signature subdirectory that does not exist yet is reported for creation */
+        void testSignatureDirectoryNotYetCreated();
+
+        /** @brief Placeholder patterns in the signature walk up to the closest real folder */
+        void testSignatureDirectoryWithPatterns();
 };
 
 void TestCaptureDirectory::initTestCase()
@@ -90,6 +99,73 @@ void TestCaptureDirectory::testJobWithoutLocalDirectory()
     camera.state()->setActiveJob(job);
 
     QCOMPARE(camera.captureDirectory(), dir.path() + "/configured");
+}
+
+void TestCaptureDirectory::testActiveJobSignatureDirectory()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    // The default placeholder format saves to <directory>/<target>/<type>/<filter>.
+    QVERIFY(QDir().mkpath(dir.path() + "/base/M31/Light/LRGB"));
+
+    Ekos::Camera camera(0, false, nullptr);
+    camera.fileDirectoryT->setText(dir.path() + "/configured");
+
+    QSharedPointer<Ekos::SequenceJob> job(new Ekos::SequenceJob(camera.devices(), camera.state(),
+                                          Ekos::SequenceJob::JOBTYPE_BATCH));
+    job->setCoreProperty(Ekos::SequenceJob::SJ_LocalDirectory, QString(dir.path() + "/base"));
+    job->setCoreProperty(Ekos::SequenceJob::SJ_Signature,
+                         QString(dir.path() + "/base/M31/Light/LRGB/Light_M31_Light_LRGB_123.fits"));
+
+    camera.state()->setActiveJob(job);
+
+    QCOMPARE(camera.captureDirectory(), dir.path() + "/base/M31/Light/LRGB");
+}
+
+void TestCaptureDirectory::testSignatureDirectoryNotYetCreated()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    Ekos::Camera camera(0, false, nullptr);
+    camera.fileDirectoryT->setText(dir.path() + "/configured");
+
+    QSharedPointer<Ekos::SequenceJob> job(new Ekos::SequenceJob(camera.devices(), camera.state(),
+                                          Ekos::SequenceJob::JOBTYPE_BATCH));
+    job->setCoreProperty(Ekos::SequenceJob::SJ_LocalDirectory, QString(dir.path() + "/base"));
+    job->setCoreProperty(Ekos::SequenceJob::SJ_Signature,
+                         QString(dir.path() + "/base/M31/Light/LRGB/Light_M31_Light_LRGB_123.fits"));
+
+    camera.state()->setActiveJob(job);
+
+    // No frame has been saved yet, so the subdirectory does not exist. It is still the folder
+    // the frames will land in, so it is reported — the caller creates it.
+    QCOMPARE(camera.captureDirectory(), dir.path() + "/base/M31/Light/LRGB");
+}
+
+void TestCaptureDirectory::testSignatureDirectoryWithPatterns()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    // A %D date subfolder leaves a digit pattern in the signature that never exists on disk.
+    QVERIFY(QDir().mkpath(dir.path() + "/base/M31"));
+
+    Ekos::Camera camera(0, false, nullptr);
+    camera.fileDirectoryT->setText(dir.path() + "/configured");
+
+    QSharedPointer<Ekos::SequenceJob> job(new Ekos::SequenceJob(camera.devices(), camera.state(),
+                                          Ekos::SequenceJob::JOBTYPE_BATCH));
+    job->setCoreProperty(Ekos::SequenceJob::SJ_LocalDirectory, QString(dir.path() + "/base"));
+    job->setCoreProperty(Ekos::SequenceJob::SJ_Signature,
+                         QString(dir.path() + "/base/M31/\\d\\d\\d\\d-\\d\\d-\\d\\T\\d\\d-\\d\\d-\\d\\d/Light_1.fits"));
+
+    camera.state()->setActiveJob(job);
+
+    // The pattern directory must not be reported (the caller would create it); the walk up
+    // lands on the closest real folder instead.
+    QCOMPARE(camera.captureDirectory(), dir.path() + "/base/M31");
 }
 
 QTEST_MAIN(TestCaptureDirectory)
