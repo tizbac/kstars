@@ -75,6 +75,9 @@ void Align::stop(Ekos::AlignState mode, Ekos::AlignFailReason reason)
     m_PreviousPAError = -1;
     m_RotatorParityRetried = false;
     m_RemoteAlignTimer.stop();
+    // A stop ends any running two-solve offset measurement: return to the solver train and put
+    // the GOTO mode back.
+    resetOffsetMeasurement(true);
 
     // Stop can be requested (e.g. by mount motion or EkosLive) while no camera is selected.
     ISD::CameraChip *targetChip = nullptr;
@@ -679,28 +682,64 @@ void Align::slotMeasureOffsetFromMount()
 
 void Align::slotMeasureOffsetFromSolve()
 {
-    if (!m_HaveSolution)
-    {
-        appendLogText(i18n("Plate solve an image first: the second solve is compared with the last solution."));
-        return;
-    }
-
-    if (m_measuringOffset)
+    if (m_OffsetMeasureStage != OffsetMeasureStage::Inactive)
     {
         appendLogText(i18n("An offset measurement is already in progress."));
         return;
     }
 
-    m_OffsetReference = m_AlignCoord;
-    m_measuringOffset = true;
+    const QString referenceTrain = alignOffsetReferenceTrain->currentText();
+    const QString solverTrain = opticalTrainCombo->currentText();
+
+    if (referenceTrain.isEmpty())
+    {
+        appendLogText(i18n("Select the reference optical train — the telescope on the mount axis — first."));
+        return;
+    }
+
+    if (referenceTrain == solverTrain)
+    {
+        appendLogText(i18n("The reference train must differ from the active (solver) train, "
+                           "otherwise both solutions would be the same."));
+        return;
+    }
+
+    m_OffsetMeasureStage = OffsetMeasureStage::ReferenceSolve;
+    m_OffsetMeasureReturnTrain = solverTrain;
 
     // The mount must not move between the two solves, otherwise the difference would not be the
     // angle between the two optical axes.
     m_savedGotoMode = m_CurrentGotoMode;
     setSolverAction(GOTO_NOTHING);
 
-    appendLogText(i18n("Capturing and solving a second image to measure the offset between the two optical axes..."));
+    appendLogText(i18n("Measuring the pointing offset between two optical axes: plate-solving with the "
+                       "reference train %1, then with the solver train %2. Do not move the mount in "
+                       "between.",
+                       referenceTrain, solverTrain));
+
+    // Switching the train refreshes its devices (camera, filter, rotator); the delayed capture
+    // gives them time to settle before the reference solve starts.
+    opticalTrainCombo->setCurrentText(referenceTrain);
     scheduleCaptureAndSolve(alignSettlingTime->value());
+}
+
+void Align::resetOffsetMeasurement(bool restoreSession)
+{
+    if (m_OffsetMeasureStage == OffsetMeasureStage::Inactive)
+        return;
+
+    if (restoreSession)
+    {
+        // A failure or stop may happen while the reference train is active: go back to the train
+        // the measurement started from and put the GOTO mode back.
+        if (m_OffsetMeasureStage == OffsetMeasureStage::ReferenceSolve && !m_OffsetMeasureReturnTrain.isEmpty()
+                && opticalTrainCombo->currentText() != m_OffsetMeasureReturnTrain)
+            opticalTrainCombo->setCurrentText(m_OffsetMeasureReturnTrain);
+        setSolverAction(m_savedGotoMode);
+    }
+
+    m_OffsetMeasureStage = OffsetMeasureStage::Inactive;
+    m_OffsetMeasureReturnTrain.clear();
 }
 
 void Align::getFormattedCoords(double ra, double dec, QString &ra_str, QString &dec_str)

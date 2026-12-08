@@ -417,6 +417,24 @@
              </layout>
             </item>
             <item>
+             <layout class="QHBoxLayout" name="pointingOffsetReferenceLayout">
+              <item>
+               <widget class="QLabel" name="label_offsetReferenceTrain">
+                <property name="text">
+                 <string>Reference train:</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QComboBox" name="alignOffsetReferenceTrain">
+                <property name="toolTip">
+                 <string>The optical train used as the reference of the two-solve pointing offset measurement: the telescope whose axis the mount points along.</string>
+                </property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+            <item>
              <layout class="QHBoxLayout" name="pointingOffsetButtons">
               <item>
                <widget class="QPushButton" name="measureOffsetMountB">
@@ -432,10 +450,10 @@
                <widget class="QPushButton" name="measureOffsetSolveB">
                 <property name="toolTip">
                  <string>&lt;p&gt;Measure the offset between two optical axes with two plate solves, without moving the mount.&lt;/p&gt;
-&lt;p&gt;Select the optical train of the telescope on the mount axis and press the button once, then select the optical train of the solver scope and press it again. The offset is the difference between the two solutions.&lt;/p&gt;</string>
+&lt;p&gt;Select the reference optical train — the telescope on the mount axis — and press this button once. Ekos plate-solves with the reference train, switches back to the active solver train and plate-solves again, then stores the difference between the two solutions as the pointing offset. Do not move the mount in between.&lt;/p&gt;</string>
                 </property>
                 <property name="text">
-                 <string>Measure vs. 2nd Solve</string>
+                 <string>Measure vs. Reference</string>
                 </property>
                </widget>
               </item>

@@ -87,6 +87,9 @@ bool Align::failCaptureAndSolve(AlignFailReason reason)
     solveB->setEnabled(true);
     loadSlewB->setEnabled(true);
     m_SolveFromFile = false;
+    // A capture failure ends any running two-solve offset measurement: return to the solver
+    // train and put the GOTO mode back.
+    resetOffsetMeasurement(true);
 
     setState(ALIGN_FAILED);
     Q_EMIT newStatus(state);
