@@ -34,6 +34,7 @@
 
 #include <QFileDialog>
 #include <QDir>
+#include <QFileInfo>
 
 namespace Ekos
 {
@@ -187,7 +188,43 @@ QString Camera::captureDirectory()
         const QString dir = job->getCoreProperty(SequenceJob::SJ_LocalDirectory).toString();
 
         if (!dir.isEmpty())
+        {
+            // Frames do not land directly in the local directory: the placeholder format appends
+            // subdirectories (the default is <directory>/<target>/<type>/<filter>). Resolve the
+            // directory the job actually writes to from its signature, so callers like the Live
+            // Stacker button watch the folder the frames really land in.
+            const QString signature = job->getCoreProperty(SequenceJob::SJ_Signature).toString();
+
+            if (!signature.isEmpty())
+            {
+                // Signature paths use '/' separators; a backslash in them only comes from
+                // placeholder patterns (\d sequences, the date glob), never from real folders.
+                QString resolved = QFileInfo(signature).absoluteDir().path();
+
+                // A signature directory can contain placeholder patterns (a %D date subfolder or
+                // the pier side) that never exist on disk; such a directory must not be created.
+                // Walk up out of the patterns to the closest real folder. A plain directory that
+                // simply does not exist yet (no frame saved) is kept: the caller creates it and
+                // the first frames will land there.
+                while (!resolved.isEmpty() && !QDir(resolved).exists() && resolved.contains('\\'))
+                {
+                    const QString parent = QFileInfo(resolved).absolutePath();
+
+                    if (parent == resolved)
+                        break;
+
+                    resolved = parent;
+                }
+
+                // Never leave the job's directory tree: if the walk ended somewhere unrelated,
+                // fall back to the plain local directory.
+                if (!resolved.isEmpty()
+                        && QDir::fromNativeSeparators(resolved).startsWith(QDir::fromNativeSeparators(dir)))
+                    return resolved;
+            }
+
             return dir;
+        }
     }
 
     return fileDirectoryT->text();
