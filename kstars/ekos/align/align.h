@@ -337,10 +337,19 @@ class Align : public QWidget, public Ui::Align
         void SlewToTarget();
 
         /**
-         * @brief resumeManualDomeCapture Resume a mount model run that is on hold because the operator is turning
-         * a manual dome into position: capture and solve the alignment point the mount just slewed to.
+         * @brief holdCaptureForManualDome Hold the capture of the current alignment point until the operator
+         * confirms the dome is lined up. Called when a slew finishes while the mount model tool runs with the
+         * manual dome option, so that updateProperty() does not capture the point straight away.
          */
-        void resumeManualDomeCapture();
+        void holdCaptureForManualDome();
+
+        /**
+         * @brief resumeManualDomeCapture Release a hold taken by holdCaptureForManualDome() and start the
+         * capture of the alignment point the mount just slewed to.
+         * @return true if a held point was resumed, false if there was nothing to resume (a stale press must
+         * not start a second capture while one is already running).
+         */
+        bool resumeManualDomeCapture();
 
         /**
          * @brief applyPointingOffset Coordinates the mount axis has to be commanded to so that the main telescope
@@ -1134,6 +1143,10 @@ class Align : public QWidget, public Ui::Align
         AlignState state { ALIGN_IDLE };
         FocusState m_FocusState { FOCUS_IDLE };
         CaptureState m_CaptureState { CAPTURE_IDLE };
+
+        /// True while the capture of an alignment point is held back for a hand-turned dome: the point is
+        /// resumed by resumeManualDomeCapture(), and any other capture clears the hold.
+        bool m_WaitingForManualDome { false };
 
         // Track which upload mode the CCD is set to. If set to UPLOAD_LOCAL, then we need to switch it to UPLOAD_CLIENT in order to do focusing, and then switch it back to UPLOAD_LOCAL
         ISD::Camera::UploadMode rememberUploadMode { ISD::Camera::UPLOAD_CLIENT };

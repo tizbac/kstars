@@ -121,9 +121,13 @@ MountModel::MountModel(Align *parent) : QDialog(parent)
     connect(startAlignB, &QPushButton::clicked, this, &Ekos::MountModel::startStopAlignmentProcedure);
 
     connect(domeReadyB, &QPushButton::clicked, this, &Ekos::MountModel::slotDomeAligned);
+    // The option is a user preference: anyone with a manual dome wants it on for every run.
+    manualDomeBox->setChecked(Options::manualDomePause());
     // Clearing the option while a point is on hold must not leave the run waiting for a button press.
     connect(manualDomeBox, &QCheckBox::toggled, this, [this](bool checked)
     {
+        Options::setManualDomePause(checked);
+
         if (!checked && m_waitingForDome)
             slotDomeAligned();
     });
@@ -1133,7 +1137,7 @@ void MountModel::resetAlignmentProcedure()
     m_IsRunning     = false;
     currentAlignmentPoint = 0;
     Q_EMIT aborted();
-    Q_EMIT progressUpdated({{"isRunning", false}, {"currentAlignmentPoint", 0}, {"points", getAlignmentPointsList()}});
+    Q_EMIT progressUpdated(progressUpdate());
 }
 
 bool MountModel::alignmentPointsAreBad()
@@ -1229,25 +1233,13 @@ void MountModel::startStopAlignmentProcedure()
             m_IsRunning = true;
             saveAndOverrideSolverSettings();
             Q_EMIT newLog(i18n("The Mount Model Tool is Starting."));
-            Q_EMIT progressUpdated({{"isRunning", true}, {"currentAlignmentPoint", currentAlignmentPoint}, {"points", getAlignmentPointsList()}});
+            Q_EMIT progressUpdated(progressUpdate());
             startAlignmentPoint();
         }
     }
     else
     {
-        startAlignB->setIcon(
-            QIcon::fromTheme("media-playback-start"));
-        clearManualDomeHold();
-        alignTable->setCellWidget(currentAlignmentPoint, 3, new QWidget());
-        Q_EMIT newLog(i18n("The Mount Model Tool is Paused."));
-        Q_EMIT aborted();
-        m_IsRunning = false;
-        restoreSolverSettings();
-
-        QTableWidgetItem *statusReport = new QTableWidgetItem();
-        statusReport->setFlags(Qt::ItemIsSelectable);
-        statusReport->setIcon(QIcon(":/icons/AlignWarning.svg"));
-        alignTable->setItem(currentAlignmentPoint, 3, statusReport);
+        stopAlignmentRun(i18n("The Mount Model Tool is Paused."));
     }
 }
 
@@ -1299,7 +1291,7 @@ void MountModel::finishAlignmentPoint(bool solverSucceeded)
 
         if (currentAlignmentPoint < alignTable->rowCount())
         {
-            Q_EMIT progressUpdated({{"isRunning", true}, {"currentAlignmentPoint", currentAlignmentPoint}, {"points", getAlignmentPointsList()}});
+            Q_EMIT progressUpdated(progressUpdate());
             startAlignmentPoint();
         }
         else
@@ -1310,7 +1302,7 @@ void MountModel::finishAlignmentPoint(bool solverSucceeded)
                 QIcon::fromTheme("media-playback-start"));
             Q_EMIT newLog(i18n("The Mount Model Tool is Finished."));
             currentAlignmentPoint = 0;
-            Q_EMIT progressUpdated({{"isRunning", false}, {"currentAlignmentPoint", 0}, {"points", getAlignmentPointsList()}});
+            Q_EMIT progressUpdated(progressUpdate());
         }
     }
 }
@@ -1322,13 +1314,30 @@ void MountModel::waitForManualDome()
 
     m_waitingForDome = true;
     domeReadyB->setEnabled(true);
-    Q_EMIT newLog(i18n("Slew complete. Rotate the dome by hand, then press [Dome Aligned] to capture and solve "
-                       "alignment point %1.", currentAlignmentPoint + 1));
-    Q_EMIT progressUpdated({{"isRunning", true},
-        {"currentAlignmentPoint", currentAlignmentPoint},
-        {"waitingForDome", true},
-        {"manualDomePause", true},
-        {"points", getAlignmentPointsList()}});
+
+    // The operator is at the dome, not at the screen: tell them where the dome has to turn, by log,
+    // notification and sound.
+    double azimuth = 0;
+    if (m_AlignInstance)
+    {
+        SkyPoint coord = m_AlignInstance->telescopeCoordinates();
+        coord.EquatorialToHorizontal(KStarsData::Instance()->lst(), KStarsData::Instance()->geo()->lat());
+        azimuth = coord.az().Degrees();
+    }
+
+    const QString azimuthText = QString::number(azimuth, 'f', 0);
+
+    Q_EMIT newLog(i18n("Slew complete. Rotate the dome by hand to azimuth %1°, then press [Dome Aligned] "
+                       "to capture and solve alignment point %2.", azimuthText, currentAlignmentPoint + 1));
+    Q_EMIT progressUpdated(progressUpdate());
+
+    // The operator is at the dome, not at the screen: the notification and its sound tell them to
+    // look. Only a running application has the notification service behind it.
+    if (KStars::Instance())
+        KSNotification::event(QLatin1String("MountModelManualDomeHold"),
+                              i18n("Alignment point %1 is ready: rotate the dome to azimuth %2° and press [Dome Aligned].",
+                                   currentAlignmentPoint + 1, azimuthText),
+                              KSNotification::Align);
 }
 
 void MountModel::slotDomeAligned()
@@ -1336,18 +1345,55 @@ void MountModel::slotDomeAligned()
     if (!m_waitingForDome)
         return;
 
+    // The hold lives in Align: a point that was stopped, captured another way or is already being
+    // captured has nothing left to resume, and a stale press must not start a second capture.
+    if (!m_IsRunning || !m_AlignInstance || !m_AlignInstance->resumeManualDomeCapture())
+    {
+        clearManualDomeHold();
+        Q_EMIT progressUpdated(progressUpdate());
+        return;
+    }
+
     clearManualDomeHold();
 
-    if (!m_IsRunning)
-        return;
-
     Q_EMIT newLog(i18n("Dome aligned. Capturing and solving alignment point %1.", currentAlignmentPoint + 1));
-    Q_EMIT progressUpdated({{"isRunning", true},
+    Q_EMIT progressUpdated(progressUpdate());
+}
+
+void MountModel::stopAlignmentRun(const QString &reason)
+{
+    startAlignB->setIcon(QIcon::fromTheme("media-playback-start"));
+    startAlignB->setEnabled(true);
+    clearManualDomeHold();
+    // Clearing the run before the abort signal below stops the re-entrant ALIGN_ABORTED status
+    // from ending the run a second time.
+    m_IsRunning = false;
+    restoreSolverSettings();
+
+    if (currentAlignmentPoint >= 0 && currentAlignmentPoint < alignTable->rowCount())
+    {
+        alignTable->setCellWidget(currentAlignmentPoint, 3, new QWidget());
+        QTableWidgetItem *statusReport = new QTableWidgetItem();
+        statusReport->setFlags(Qt::ItemIsSelectable);
+        statusReport->setIcon(QIcon(":/icons/AlignWarning.svg"));
+        alignTable->setItem(currentAlignmentPoint, 3, statusReport);
+    }
+
+    Q_EMIT newLog(reason);
+    Q_EMIT aborted();
+    Q_EMIT progressUpdated(progressUpdate());
+}
+
+QVariantMap MountModel::progressUpdate()
+{
+    return
+    {
+        {"isRunning", m_IsRunning},
         {"currentAlignmentPoint", currentAlignmentPoint},
-        {"waitingForDome", false},
+        {"waitingForDome", m_waitingForDome},
         {"manualDomePause", manualDomePauseRequested()},
-        {"points", getAlignmentPointsList()}});
-    m_AlignInstance->resumeManualDomeCapture();
+        {"points", getAlignmentPointsList()}
+    };
 }
 
 void MountModel::clearManualDomeHold()
@@ -1397,6 +1443,14 @@ void MountModel::setAlignStatus(Ekos::AlignState state)
             if (m_IsRunning)
                 finishAlignmentPoint(false);
             break;
+
+        case ALIGN_ABORTED:
+            // Align was stopped (Align tab, EkosLive or a device alert): the run cannot continue,
+            // and a point that was on hold must not stay armed with nothing left to resume.
+            if (m_IsRunning)
+                stopAlignmentRun(i18n("The Mount Model Tool is stopped because the alignment was aborted."));
+            break;
+
         default:
             break;
     }
