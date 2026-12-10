@@ -138,9 +138,10 @@ class MountModel : public QDialog, public Ui::mountModel
 
         /**
          * @brief Put the capture of the current alignment point on hold so the operator can rotate a manual
-         * dome into position. Called by Align when a slew finishes while the manual dome option is checked.
+         * dome into position. Called by Align when a slew finishes while the manual dome option is checked;
+         * only the hold in Align decides whether the point can be resumed.
          */
-        Q_INVOKABLE void waitForManualDome();
+        void waitForManualDome();
 
         /**
          * @brief Resume the alignment point that is on hold: capture and solve it.
@@ -186,6 +187,20 @@ class MountModel : public QDialog, public Ui::mountModel
          * Called when the point on hold is finished, paused, reset or aborted.
          */
         void clearManualDomeHold();
+
+        /**
+         * @brief End the running mount model (pause, reset or an aborted Align): drop the hold, mark the
+         * current point as not solved, restore the solver settings and show the tool as stopped.
+         * @param reason Logged to the user.
+         */
+        void stopAlignmentRun(const QString &reason);
+
+        /**
+         * @brief Build the progress map sent to EkosLive and the other listeners.
+         * Every update carries the run state, current point, the manual dome option and the hold state so
+         * a client that merges updates never keeps showing a hold that has ended.
+         */
+        QVariantMap progressUpdate();
 
         /**
              * @brief Get formatted RA & DEC coordinates compatible with astrometry.net format.

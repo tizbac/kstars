@@ -300,6 +300,12 @@ QStringList Align::getStellarSolverProfiles()
 void Align::setState(AlignState value)
 {
     qCDebug(KSTARS_EKOS_ALIGN) << "Align state changed to" << getAlignStatusString(value);
+
+    // A manual dome hold only makes sense while the alignment is progressing; any other
+    // state (complete, failed, aborted, idle) ends it.
+    if (value != ALIGN_PROGRESS)
+        m_WaitingForManualDome = false;
+
     state = value;
 };
 

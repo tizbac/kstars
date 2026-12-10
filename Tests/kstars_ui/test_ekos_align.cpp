@@ -20,6 +20,8 @@
 
 #include "skymapcomposite.h"
 
+#include <QSignalSpy>
+
 TestEkosAlign::TestEkosAlign(QObject *parent) : QObject(parent)
 {
     m_CaptureHelper = new TestEkosCaptureHelper();
@@ -188,7 +190,8 @@ void TestEkosAlign::testMountModelManualDome()
     // prepare the mount model
     QVERIFY(prepareMountModel(points));
 
-    Ekos::MountModel *mountModel = Ekos::Manager::Instance()->alignModule()->mountModel();
+    Ekos::Align *align = Ekos::Manager::Instance()->alignModule();
+    Ekos::MountModel *mountModel = align->mountModel();
 
     // the option is off by default and the button is only enabled while a point is on hold
     QVERIFY(!mountModel->manualDomePauseRequested());
@@ -217,23 +220,34 @@ void TestEkosAlign::testMountModelManualDome()
 
         if (i == 1)
         {
-            // give the dome some time, then confirm it is lined up
-            QTest::qWait(2000);
+            // Pressing Capture & Solve while the point is held takes over the capture and cancels
+            // the hold. The [Dome Aligned] press that follows must not restart the capture timer
+            // in the middle of the exposure or start a second capture.
+            QVERIFY(align->captureAndSolve());
+            QSignalSpy logSpy(mountModel, &Ekos::MountModel::newLog);
             mountModel->domeReadyB->click();
+            QCOMPARE(logSpy.count(), 0);
+
+            // The hold is gone at once: the manual capture produces exactly one image for the point.
+            QTRY_VERIFY_WITH_TIMEOUT(!mountModel->isWaitingForManualDome(), 5000);
+            QVERIFY(!mountModel->domeReadyB->isEnabled());
+            QCOMPARE(image_count, i - 1);
+            QTRY_VERIFY_WITH_TIMEOUT(image_count == i, 60000);
         }
         else
         {
-            // clearing the option while a point is on hold must not leave the run stuck
-            mountModel->manualDomeBox->setChecked(false);
+            // Pausing the run while the point is on hold drops the hold, stops the tool and
+            // captures nothing.
+            mountModel->startAlignB->click();
+            QTRY_VERIFY_WITH_TIMEOUT(!mountModel->isWaitingForManualDome(), 5000);
+            QVERIFY(!mountModel->domeReadyB->isEnabled());
+            QVERIFY(!mountModel->isRunning());
+            QCOMPARE(image_count, i - 1);
+            break;
         }
-
-        // the hold is gone and the capture of this point runs
-        QTRY_VERIFY_WITH_TIMEOUT(!mountModel->isWaitingForManualDome(), 5000);
-        QVERIFY(!mountModel->domeReadyB->isEnabled());
-        QTRY_VERIFY_WITH_TIMEOUT(image_count == i, 60000);
     }
 
-    // the run finishes on its own afterwards
+    // the run ends on its own, or was paused above
     QTRY_VERIFY_WITH_TIMEOUT(!mountModel->isRunning(), 60000);
 }
 

@@ -8,10 +8,12 @@
 #include "../../testhelpers.h"
 
 #include "ekos/align/mountmodel.h"
+#include "Options.h"
 
 #include "kstarsdata.h"
 
 #include <QtTest>
+#include <QSignalSpy>
 
 void TestMountModelManualDome::initTestCase()
 {
@@ -78,7 +80,7 @@ void TestMountModelManualDome::testUncheckingReleasesHold()
     QVERIFY(!model.domeReadyB->isEnabled());
 }
 
-void TestMountModelManualDome::testPauseAndStopDropHold()
+void TestMountModelManualDome::testResetDropsHold()
 {
     Ekos::MountModel model(nullptr);
     model.slotAddAlignPoint();
@@ -90,6 +92,36 @@ void TestMountModelManualDome::testPauseAndStopDropHold()
     QVERIFY(!model.isWaitingForManualDome());
     QVERIFY(!model.domeReadyB->isEnabled());
     QVERIFY(!model.isRunning());
+}
+
+void TestMountModelManualDome::testDomeAlignedWithoutRunDoesNotLog()
+{
+    Ekos::MountModel model(nullptr);
+    model.slotAddAlignPoint();
+    model.manualDomeBox->setChecked(true);
+    model.waitForManualDome();
+    QVERIFY(model.isWaitingForManualDome());
+
+    // The run behind the hold is gone (Align was stopped, or the tool never started): pressing
+    // [Dome Aligned] must drop the hold without claiming to capture anything.
+    QSignalSpy logSpy(&model, &Ekos::MountModel::newLog);
+    model.slotDomeAligned();
+    QCOMPARE(logSpy.count(), 0);
+    QVERIFY(!model.isWaitingForManualDome());
+    QVERIFY(!model.domeReadyB->isEnabled());
+}
+
+void TestMountModelManualDome::testOptionIsSaved()
+{
+    Ekos::MountModel model(nullptr);
+    model.manualDomeBox->setChecked(true);
+    QVERIFY(Options::manualDomePause());
+
+    // A fresh dialog shows the saved option; turning it off is saved as well.
+    Ekos::MountModel second(nullptr);
+    QVERIFY(second.manualDomePauseRequested());
+    second.manualDomeBox->setChecked(false);
+    QVERIFY(!Options::manualDomePause());
 }
 
 void TestMountModelManualDome::testSettingsRoundTrip()

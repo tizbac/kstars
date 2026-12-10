@@ -49,6 +49,10 @@ bool Align::captureAndSolve(bool initialCall)
 {
     if (initialCall)
     {
+        // A capture the operator asked for cancels any manual dome hold: the capture that runs now
+        // is theirs, and a later [Dome Aligned] press must not start a second one.
+        m_WaitingForManualDome = false;
+
         m_FailReason = AlignFailReason::None;
         m_Attempts.clear();
         m_FailedImageStats.reset();

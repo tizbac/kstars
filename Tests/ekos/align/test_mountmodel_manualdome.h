@@ -25,8 +25,14 @@ class TestMountModelManualDome : public QObject
         /** @brief Clearing the option while a point is on hold releases it immediately */
         void testUncheckingReleasesHold();
 
-        /** @brief Pausing and stopping the run drop the hold */
-        void testPauseAndStopDropHold();
+        /** @brief Resetting the run drops the hold */
+        void testResetDropsHold();
+
+        /** @brief A stale [Dome Aligned] press with no run behind it clears the hold silently */
+        void testDomeAlignedWithoutRunDoesNotLog();
+
+        /** @brief The manual dome option is saved in the KStars configuration */
+        void testOptionIsSaved();
 
         /** @brief The option and the hold state survive the settings round trip */
         void testSettingsRoundTrip();

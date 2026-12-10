@@ -75,6 +75,8 @@ void Align::stop(Ekos::AlignState mode, Ekos::AlignFailReason reason)
     m_PreviousPAError = -1;
     m_RotatorParityRetried = false;
     m_RemoteAlignTimer.stop();
+    // A stopped run has nothing left to resume: a later [Dome Aligned] press must not capture.
+    m_WaitingForManualDome = false;
 
     // Stop can be requested (e.g. by mount motion or EkosLive) while no camera is selected.
     ISD::CameraChip *targetChip = nullptr;
@@ -293,7 +295,7 @@ void Align::updateProperty(INDI::Property prop)
                             // until the operator confirms the aperture is lined up with the telescope.
                             if (m_MountModel && m_MountModel->isRunning() && m_MountModel->manualDomePauseRequested())
                             {
-                                m_MountModel->waitForManualDome();
+                                holdCaptureForManualDome();
                                 return;
                             }
 
@@ -584,17 +586,31 @@ void Align::SlewToTarget()
     Slew();
 }
 
-void Align::resumeManualDomeCapture()
+void Align::holdCaptureForManualDome()
 {
-    // The slew that put the mount on the alignment point already moved Align to ALIGN_PROGRESS. Anything else
-    // (idle, aborted, a solve in progress) means there is nothing to resume.
-    if (state != ALIGN_PROGRESS)
-        return;
+    m_WaitingForManualDome = true;
+
+    // The tool only shows the hold; the flag above is what decides whether a resume can capture.
+    if (m_MountModel)
+        m_MountModel->waitForManualDome();
+}
+
+bool Align::resumeManualDomeCapture()
+{
+    // Only a point that was actually held can be resumed. Checking the state alone cannot tell: Align
+    // stays in ALIGN_PROGRESS while it captures and solves, so a stale press would restart m_CaptureTimer
+    // in the middle of an exposure and capture the point a second time. The hold is cleared by any
+    // capture the operator asks for, by stop(), and by leaving ALIGN_PROGRESS (see setState()).
+    if (!m_WaitingForManualDome)
+        return false;
+
+    m_WaitingForManualDome = false;
 
     if (alignSettlingTime->value() >= DELAY_THRESHOLD_NOTIFY)
         appendLogText(i18n("Settling..."));
 
     scheduleCaptureAndSolve(alignSettlingTime->value());
+    return true;
 }
 
 void Align::getFormattedCoords(double ra, double dec, QString &ra_str, QString &dec_str)
