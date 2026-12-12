@@ -1292,6 +1292,10 @@ void KStars::slotApplyConfigChanges()
 
     applyConfig();
 
+    // The skymap rendering backend can only change by recreating its drawing widget.
+    if (SkyMap::Instance())
+        SkyMap::Instance()->slotUpdateRenderMode();
+
     //data()->setFullTimeUpdate();
     //map()->forceUpdate();
 }

@@ -14,7 +14,7 @@
 #include "kstars.h"
 #include "observinglist.h"
 #include "Options.h"
-#include "skyglpainter.h"
+#include "projections/projector.h"
 #include "skyqpainter.h"
 #include "printing/simplefovexporter.h"
 #include "skycomponents/skylabeler.h"

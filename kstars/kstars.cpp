@@ -40,6 +40,7 @@
 #include "auxiliary/thememanager.h"
 
 #include <QActionGroup>
+#include <QSurfaceFormat>
 #ifdef Q_OS_WIN
 #include <QProcess>
 #endif
@@ -55,6 +56,13 @@ bool KStars::Closing = false;
 KStars::KStars(bool doSplash, bool clockrun, const QString &startdate, const bool liveStacker)
     : KXmlGuiWindow(), StartClockRunning(clockrun), StartDateString(startdate)
 {
+    // The OpenGL skymap backend needs a core profile context; multisampling antialiases its
+    // lines and points. This has to happen before any GL widget is created.
+    QSurfaceFormat format = QSurfaceFormat::defaultFormat();
+    format.setProfile(QSurfaceFormat::CoreProfile);
+    format.setSamples(4);
+    QSurfaceFormat::setDefaultFormat(format);
+
     // FIXME Hack to set RTL direction for Arabic
     // This is not a solution. It seems qtbase_ar.qm needs to take care of this?
     // qttranslations5-l10n does not contain qtbase_ar.qm

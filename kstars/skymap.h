@@ -32,10 +32,8 @@ class KStarsData;
 class Projector;
 class SkyObject;
 
-#ifdef HAVE_OPENGL
 class SkyMapGLDraw;
 class SkyMapQDraw;
-#endif
 
 /**
  * @class SkyMap
@@ -400,6 +398,13 @@ class SkyMap : public QGraphicsView
 
         /** Toggle visibility of geo infobox */
         void slotToggleGeoBox(bool);
+
+        /**
+         * @brief Recreate the skymap drawing widget when the OpenGL rendering option changed.
+         * Called after the settings dialog applied its changes; a no-op while the selected
+         * backend is already the one in use.
+         */
+        void slotUpdateRenderMode();
 
         /** Toggle visibility of focus infobox */
         void slotToggleFocusBox(bool);
@@ -808,12 +813,6 @@ class SkyMap : public QGraphicsView
         qreal m_pinchScale { 0.0 };
 
         QWidget *m_SkyMapDraw { nullptr }; // Can be dynamic_cast<> to SkyMapDrawAbstract
-
-        // NOTE: These are pointers to the individual widgets
-#ifdef HAVE_OPENGL
-        SkyMapQDraw *m_SkyMapQDraw { nullptr };
-        SkyMapGLDraw *m_SkyMapGLDraw { nullptr };
-#endif
 
         static SkyMap *pinstance;
         /// Good to keep the original ruler start-point for purposes of dynamic_cast

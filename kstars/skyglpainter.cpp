@@ -1,802 +1,1323 @@
 /*
+    SkyPainter OpenGL backend: core-profile GL renderer for the skymap
     SPDX-FileCopyrightText: 2010 Henry de Valence <hdevalence@gmail.com>
 
     SPDX-License-Identifier: GPL-2.0-or-later
 */
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
 #include "skyglpainter.h"
 
-#include <cstddef>
-#include <Eigen/Geometry>
-
-#include <GL/gl.h>
-#include <QGLWidget>
-
-#include "skymap.h"
 #include "kstarsdata.h"
 #include "Options.h"
-
+#include "skymap.h"
 #include "texturemanager.h"
-
+#include "projections/projector.h"
+#include "skycomponents/skymapcomposite.h"
 #include "skycomponents/linelist.h"
 #include "skycomponents/skiphashlist.h"
 #include "skycomponents/linelistlabel.h"
-#include "skycomponents/skymapcomposite.h"
 #include "skycomponents/flagcomponent.h"
 #include "skycomponents/satellitescomponent.h"
-#include "skycomponents/supernovaecomponent.h"
-#include "skycomponents/constellationartcomponent.h"
+#include "hips/hipsrenderer.h"
 #include "skyobjects/kscomet.h"
 #include "skyobjects/ksasteroid.h"
-#include "skyobjects/trailobject.h"
+#include "skyobjects/ksplanetbase.h"
+#include "skyobjects/catalogobject.h"
+#include "skyobjects/constellationsart.h"
 #include "skyobjects/satellite.h"
 #include "skyobjects/supernova.h"
-#include "skyobjects/constellationsart.h"
+#ifdef HAVE_INDI
+#include "skyobjects/mosaictiles.h"
+#endif
 
-Eigen::Vector2f SkyGLPainter::m_vertex[NUMTYPES][6 * BUFSIZE];
-Eigen::Vector2f SkyGLPainter::m_texcoord[NUMTYPES][6 * BUFSIZE];
-Eigen::Vector3f SkyGLPainter::m_color[NUMTYPES][6 * BUFSIZE];
-int SkyGLPainter::m_idx[NUMTYPES];
-bool SkyGLPainter::m_init = false;
+#include <kstars_debug.h>
 
-SkyGLPainter::SkyGLPainter(QGLWidget *widget) : SkyPainter()
+#include <QOpenGLBuffer>
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
+#include <QOpenGLShaderProgram>
+#include <QOpenGLWidget>
+#include <QPainter>
+#include <QImage>
+
+#include <cmath>
+#include <numeric>
+
+namespace
 {
-    m_widget = widget;
-    if (!m_init)
-    {
-        qDebug() << "Initializing texcoord arrays...\n";
-        for (int i = 0; i < NUMTYPES; ++i)
+// Both programs map the projector's logical-pixel screen coordinates (y growing downwards)
+// into clip space (y growing upwards).
+const char *TEXTURED_VERTEX_SRC = R"(
+in vec2 a_pos;
+in vec2 a_uv;
+in vec4 a_color;
+uniform vec2 u_resolution;
+out vec2 v_uv;
+out vec4 v_color;
+void main()
+{
+    vec2 clip = a_pos / u_resolution * 2.0 - 1.0;
+    clip.y = -clip.y;
+    gl_Position = vec4(clip, 0.0, 1.0);
+    v_uv = a_uv;
+    v_color = a_color;
+}
+)";
+
+const char *TEXTURED_FRAGMENT_SRC = R"(
+in vec2 v_uv;
+in vec4 v_color;
+uniform sampler2D u_texture;
+out vec4 fc;
+void main()
+{
+    fc = texture(u_texture, v_uv) * v_color;
+}
+)";
+
+const char *SOLID_VERTEX_SRC = R"(
+in vec2 a_pos;
+in vec4 a_color;
+uniform vec2 u_resolution;
+out vec4 v_color;
+void main()
+{
+    vec2 clip = a_pos / u_resolution * 2.0 - 1.0;
+    clip.y = -clip.y;
+    gl_Position = vec4(clip, 0.0, 1.0);
+    v_color = a_color;
+}
+)";
+
+const char *SOLID_FRAGMENT_SRC = R"(
+in vec4 v_color;
+out vec4 fc;
+void main()
+{
+    fc = v_color;
+}
+)";
+
+/// Compile @a body into @a program: desktop GLSL 150 first, OpenGL ES 3.0 as a fallback
+/// (the two dialects differ only in the #version line and the mandatory precision qualifiers).
+bool compileShader(QOpenGLShaderProgram &program, QOpenGLShader::ShaderType type, const QString &body)
+{
+    if (program.addShaderFromSourceCode(type, QStringLiteral("#version 150\n") + body))
+        return true;
+
+    const QString desktopLog = program.log();
+    QString esSource = QStringLiteral("#version 300 es\n");
+    if (type == QOpenGLShader::Fragment)
+        esSource += QLatin1String("precision highp float;\n");
+    esSource += body;
+
+    if (program.addShaderFromSourceCode(type, esSource))
+        return true;
+
+    qCWarning(KSTARS) << "SkyGLPainter: shader compilation failed:" << program.log() << desktopLog;
+    return false;
+}
+
+/// The four corners of an axis-aligned quad around @a center, in screen coordinates:
+/// top-left, top-right, bottom-right, bottom-left.
+QVector<QPointF> axisAlignedCorners(const QPointF &center, float sizeX, float sizeY)
+{
+    const float hx = sizeX / 2.0f;
+    const float hy = sizeY / 2.0f;
+    return
         {
-            m_idx[i] = 0;
-            for (int j = 0; j < BUFSIZE; ++j)
-            {
-                m_texcoord[i][6 * j + 0] = Eigen::Vector2f(0, 0);
-                m_texcoord[i][6 * j + 1] = Eigen::Vector2f(1, 0);
-                m_texcoord[i][6 * j + 2] = Eigen::Vector2f(0, 1);
-                m_texcoord[i][6 * j + 3] = Eigen::Vector2f(0, 1);
-                m_texcoord[i][6 * j + 4] = Eigen::Vector2f(1, 0);
-                m_texcoord[i][6 * j + 5] = Eigen::Vector2f(1, 1);
-            }
-        }
-        //Generate textures that were loaded before the SkyMap was
-        m_init = true;
-    }
+            QPointF(center.x() - hx, center.y() - hy),
+            QPointF(center.x() + hx, center.y() - hy),
+            QPointF(center.x() + hx, center.y() + hy),
+            QPointF(center.x() - hx, center.y() + hy)
+        };
 }
 
-void SkyGLPainter::drawBuffer(int type)
+/// The same, rotated by @a angleDegrees around the center.
+QVector<QPointF> rotatedCorners(const QPointF &center, float sizeX, float sizeY, float angleDegrees)
 {
-    // Prevent crash if type > UNKNOWN
-    if (type > SkyObject::TYPE_UNKNOWN)
-        type = SkyObject::TYPE_UNKNOWN;
+    const float hx = sizeX / 2.0f;
+    const float hy = sizeY / 2.0f;
+    const double a = angleDegrees * dms::PI / 180.0;
+    const double ca = std::cos(a);
+    const double sa = std::sin(a);
 
-    //printf("Drawing buffer for type %d, has %d objects\n", type, m_idx[type]);
-    if (m_idx[type] == 0)
-        return;
+    auto rotate = [&](float x, float y) {
+        return QPointF(center.x() + float(x * ca - y * sa), center.y() + float(x * sa + y * ca));
+    };
 
-    glEnable(GL_TEXTURE_2D);
-    switch (type)
+    return
+        {
+            rotate(-hx, -hy),
+            rotate(hx, -hy),
+            rotate(hx, hy),
+            rotate(-hx, hy)
+        };
+}
+} // namespace
+
+QVector<QVector<QPointF>> triangulatePolygon(const QVector<QPointF> &polygon)
+{
+    QVector<QVector<QPointF>> triangles;
+    const int count = polygon.size();
+
+    if (count < 3)
+        return triangles;
+
+    // Signed area tells us the winding; the ear test has to match it.
+    double area2 = 0.0;
+    for (int i = 0; i < count; ++i)
     {
-        case 3:
-        case 13:
-            TextureManager::bindTexture("open-cluster", m_widget);
+        const QPointF &a = polygon[i];
+        const QPointF &b = polygon[(i + 1) % count];
+        area2 += a.x() * b.y() - b.x() * a.y();
+    }
+    const double orientation = area2 >= 0.0 ? 1.0 : -1.0;
+
+    auto cross = [&](const QPointF &o, const QPointF &a, const QPointF &b) {
+        return (a.x() - o.x()) * (b.y() - o.y()) - (a.y() - o.y()) * (b.x() - o.x());
+    };
+
+    auto pointInTriangle = [&](const QPointF &p, const QPointF &a, const QPointF &b, const QPointF &c) {
+        const double d1 = cross(a, b, p);
+        const double d2 = cross(b, c, p);
+        const double d3 = cross(c, a, p);
+        const bool hasNegative = (d1 < 0) || (d2 < 0) || (d3 < 0);
+        const bool hasPositive = (d1 > 0) || (d2 > 0) || (d3 > 0);
+        return !(hasNegative && hasPositive);
+    };
+
+    // Ear clipping over an index list; a guard keeps degenerate input from looping forever.
+    QVector<int> indices(count);
+    std::iota(indices.begin(), indices.end(), 0);
+    int guard = 0;
+
+    while (indices.size() > 3 && guard++ < count * count)
+    {
+        bool earFound = false;
+
+        for (int i = 0; i < indices.size(); ++i)
+        {
+            const int prevIndex = indices[(i + indices.size() - 1) % indices.size()];
+            const int currentIndex = indices[i];
+            const int nextIndex = indices[(i + 1) % indices.size()];
+
+            const QPointF &a = polygon[prevIndex];
+            const QPointF &b = polygon[currentIndex];
+            const QPointF &c = polygon[nextIndex];
+
+            // Convex corners only (collinear vertices are skipped as degenerate ears).
+            if (cross(a, b, c) * orientation <= 0.0)
+                continue;
+
+            bool containsVertex = false;
+            for (int j : indices)
+            {
+                if (j == prevIndex || j == currentIndex || j == nextIndex)
+                    continue;
+
+                if (pointInTriangle(polygon[j], a, b, c))
+                {
+                    containsVertex = true;
+                    break;
+                }
+            }
+
+            if (containsVertex)
+                continue;
+
+            triangles << QVector<QPointF> { a, b, c };
+            indices.removeAt(i);
+            earFound = true;
             break;
-        case 4:
-            TextureManager::bindTexture("globular-cluster", m_widget);
-            break;
-        case 6:
-            TextureManager::bindTexture("planetary-nebula", m_widget);
-            break;
-        case 5:
-        case 7:
-        case 15:
-            TextureManager::bindTexture("gaseous-nebula", m_widget);
-            break;
-        case 8:
-        case 16:
-            TextureManager::bindTexture("galaxy", m_widget);
-            break;
-        case 14:
-            TextureManager::bindTexture("galaxy-cluster", m_widget);
-            break;
-        case 0:
-        case 1:
-        default:
-            TextureManager::bindTexture("star", m_widget);
+        }
+
+        if (!earFound)
             break;
     }
 
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-    glEnableClientState(GL_VERTEX_ARRAY);
-    glEnableClientState(GL_COLOR_ARRAY);
-    glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    if (indices.size() == 3)
+        triangles << QVector<QPointF> { polygon[indices[0]], polygon[indices[1]], polygon[indices[2]] };
 
-    glVertexPointer(2, GL_FLOAT, 0, &m_vertex[type]);
-    glTexCoordPointer(2, GL_FLOAT, 0, &m_texcoord[type]);
-    glColorPointer(3, GL_FLOAT, 0, &m_color[type]);
-
-    glDrawArrays(GL_TRIANGLES, 0, 6 * m_idx[type]);
-    m_idx[type] = 0;
-
-    glDisableClientState(GL_VERTEX_ARRAY);
-    glDisableClientState(GL_COLOR_ARRAY);
-    glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+    return triangles;
 }
 
-bool SkyGLPainter::addItem(SkyPoint *p, int type, float width, char sp)
+SkyGLPainter::SkyGLPainter(QOpenGLWidget *widget, SkyMap *map)
+    : m_widget(widget)
+    , m_skyMap(map)
 {
-    bool visible = false;
-    Eigen::Vector2f vec = m_proj->toScreenVec(p, true, &visible);
-    if (!visible)
+    m_hipsRenderer = new HIPSRenderer();
+    m_hipsTimer.start();
+}
+
+SkyGLPainter::~SkyGLPainter()
+{
+    // The textures belong to the GL context; only release them while it is still current.
+    if (m_gl && QOpenGLContext::currentContext() == m_context)
+    {
+        for (quint32 texture : std::as_const(m_namedTextures))
+            m_gl->glDeleteTextures(1, &texture);
+        for (quint32 texture : std::as_const(m_imageTextures))
+            m_gl->glDeleteTextures(1, &texture);
+        if (m_hipsTexture)
+            m_gl->glDeleteTextures(1, &m_hipsTexture);
+    }
+
+    delete m_hipsRenderer;
+}
+
+bool SkyGLPainter::initialize()
+{
+    QOpenGLContext *context = QOpenGLContext::currentContext();
+
+    if (!context || !m_widget)
         return false;
 
-    // Prevent crash if type > UNKNOWN
-    if (type > SkyObject::TYPE_UNKNOWN)
-        type = SkyObject::TYPE_UNKNOWN;
+    if (m_ready && context == m_context)
+        return true;
 
-    //If the buffer is full, flush it
-    if (m_idx[type] == BUFSIZE)
+    if (m_ready)
     {
-        drawBuffer(type);
+        // The context was recreated or replaced: every GL object and texture is invalid.
+        m_namedTextures.clear();
+        m_imageTextures.clear();
+        m_hipsTexture = 0;
+        m_hipsTextureVersion = -1;
     }
 
-    int i   = 6 * m_idx[type];
-    float w = width / 2.;
+    m_gl = context->functions();
+    m_context = context;
 
-    m_vertex[type][i + 0] = vec + Eigen::Vector2f(-w, -w);
-    m_vertex[type][i + 1] = vec + Eigen::Vector2f(w, -w);
-    m_vertex[type][i + 2] = vec + Eigen::Vector2f(-w, w);
-    m_vertex[type][i + 3] = vec + Eigen::Vector2f(-w, w);
-    m_vertex[type][i + 4] = vec + Eigen::Vector2f(w, -w);
-    m_vertex[type][i + 5] = vec + Eigen::Vector2f(w, w);
+    m_ready = compilePrograms();
 
-    Eigen::Vector3f c(1., 1., 1.);
-    if (sp != 'x' && Options::starColorMode() != 0)
+    if (m_ready)
     {
-        // We have a star and aren't drawing real star colors
-        switch (Options::starColorMode())
-        {
-            case 1: // solid red
-                c = Eigen::Vector3f(255. / 255., 0., 0.);
-                break;
-            case 2: // solid black
-                c = Eigen::Vector3f(0., 0., 0.);
-                break;
-            case 3: // Solid white
-                c = Eigen::Vector3f(1., 1., 1.);
-                break;
-        }
-    }
-    else
-    {
-        QColor starColor;
+        m_texturedBuffer = QOpenGLBuffer(QOpenGLBuffer::VertexBuffer);
+        m_texturedBuffer.setUsagePattern(QOpenGLBuffer::DynamicDraw);
+        m_texturedBuffer.create();
 
-        // Set RGB values into QColor
-        switch (sp)
-        {
-            case 'o':
-            case 'O':
-                starColor.setRgb(153, 153, 255);
-                break;
-            case 'b':
-            case 'B':
-                starColor.setRgb(151, 233, 255);
-                break;
-            case 'a':
-            case 'A':
-                starColor.setRgb(153, 255, 255);
-                break;
-            case 'f':
-            case 'F':
-                starColor.setRgb(219, 255, 135);
-                break;
-            case 'g':
-            case 'G':
-                starColor.setRgb(255, 255, 153);
-                break;
-            case 'k':
-            case 'K':
-                starColor.setRgb(255, 193, 153);
-                break;
-            case 'm':
-            case 'M':
-                starColor.setRgb(255, 153, 153);
-                break;
-            case 'x':
-                starColor.setRgb(m_pen[0] * 255, m_pen[1] * 255, m_pen[2] * 255);
-                break;
-            default:
-                starColor.setRgb(153, 255, 255);
-                break; // If we don't know what spectral type, we use the same as 'A' (See SkyQPainter)
-        }
-
-        // Convert to HSV space using QColor's methods and adjust saturation.
-        int h, s, v;
-        starColor.getHsv(&h, &s, &v);
-        s = (Options::starColorIntensity() / 10.) *
-            200.; // Rewrite the saturation based on the star color intensity setting, 200 is the hard-wired max saturation, just to approximately match up with QPainter mode.
-        starColor.setHsv(h, s, v);
-
-        // Get RGB ratios and put them in 'c'
-        c = Eigen::Vector3f(starColor.redF(), starColor.greenF(), starColor.blueF());
-    }
-    for (int j = 0; j < 6; ++j)
-    {
-        m_color[type][i + j] = c;
+        m_solidBuffer = QOpenGLBuffer(QOpenGLBuffer::VertexBuffer);
+        m_solidBuffer.setUsagePattern(QOpenGLBuffer::DynamicDraw);
+        m_solidBuffer.create();
     }
 
-    ++m_idx[type];
+    return m_ready;
+}
+
+bool SkyGLPainter::compilePrograms()
+{
+    if (!m_texturedProgram.create())
+        return false;
+
+    m_texturedProgram.bindAttributeLocation("a_pos", 0);
+    m_texturedProgram.bindAttributeLocation("a_uv", 1);
+    m_texturedProgram.bindAttributeLocation("a_color", 2);
+
+    if (!compileShader(m_texturedProgram, QOpenGLShader::Vertex, QString::fromLatin1(TEXTURED_VERTEX_SRC))
+            || !compileShader(m_texturedProgram, QOpenGLShader::Fragment,
+                              QString::fromLatin1(TEXTURED_FRAGMENT_SRC))
+            || !m_texturedProgram.link())
+        return false;
+
+    if (!m_solidProgram.create())
+        return false;
+
+    m_solidProgram.bindAttributeLocation("a_pos", 0);
+    m_solidProgram.bindAttributeLocation("a_color", 1);
+
+    if (!compileShader(m_solidProgram, QOpenGLShader::Vertex, QString::fromLatin1(SOLID_VERTEX_SRC))
+            || !compileShader(m_solidProgram, QOpenGLShader::Fragment, QString::fromLatin1(SOLID_FRAGMENT_SRC))
+            || !m_solidProgram.link())
+        return false;
+
     return true;
 }
 
-void SkyGLPainter::drawTexturedRectangle(const QImage &img, const Eigen::Vector2f &pos, const float angle,
-        const float sizeX,
-        const float sizeY)
+quint32 SkyGLPainter::uploadTexture(const QImage &image)
 {
-    // Set up texture
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
-    glEnable(GL_TEXTURE_2D);
-    TextureManager::bindFromImage(img, m_widget);
+    if (image.isNull() || !m_gl)
+        return 0;
 
-    // Render rectangle
-    glPushMatrix();
-    glTranslatef(pos.x(), pos.y(), 0);
-    glRotatef(angle, 0, 0, 1);
-    glScalef(sizeX, sizeY, 1);
+    const QImage converted = image.convertToFormat(QImage::Format_RGBA8888);
 
-    glBegin(GL_QUADS);
-    // Note! Y coordinate of texture is mirrored w.r.t. to
-    // vertex coordinates to account for difference between
-    // OpenGL and QPainter coordinate system.
-    // Otherwise image would appear mirrored
-    glTexCoord2f(0, 1);
-    glVertex2f(-0.5, -0.5);
+    quint32 texture = 0;
+    m_gl->glGenTextures(1, &texture);
+    m_gl->glBindTexture(GL_TEXTURE_2D, texture);
+    m_gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    m_gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    m_gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    m_gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    m_gl->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, converted.width(), converted.height(), 0, GL_RGBA,
+                       GL_UNSIGNED_BYTE, converted.constBits());
+    m_gl->glBindTexture(GL_TEXTURE_2D, 0);
 
-    glTexCoord2f(1, 1);
-    glVertex2f(0.5, -0.5);
-
-    glTexCoord2f(1, 0);
-    glVertex2f(0.5, 0.5);
-
-    glTexCoord2f(0, 0);
-    glVertex2f(-0.5, 0.5);
-    glEnd();
-
-    glPopMatrix();
+    return texture;
 }
 
-bool SkyGLPainter::drawPlanet(KSPlanetBase *planet)
+void SkyGLPainter::deleteTexture(quint32 texture)
 {
-    //If it's surely not visible, just stop now
-    if (!m_proj->checkVisibility(planet))
-        return false;
+    if (texture && m_gl)
+        m_gl->glDeleteTextures(1, &texture);
+}
 
-    float zoom         = Options::zoomFactor();
-    float fakeStarSize = (10.0 + log10(zoom) - log10(MINZOOM)) * (10 - planet->mag()) / 10;
-    fakeStarSize       = qMin(fakeStarSize, 20.f);
+quint32 SkyGLPainter::namedTexture(const QString &name)
+{
+    const auto cached = m_namedTextures.constFind(name);
+    if (cached != m_namedTextures.constEnd())
+        return cached.value();
 
-    float size = planet->angSize() * dms::PI * zoom / 10800.0;
-    if (size < fakeStarSize || planet->image().isNull())
+    const QImage image = TextureManager::getImage(name);
+    if (image.isNull())
+        return 0;
+
+    const quint32 texture = uploadTexture(image);
+    if (texture)
+        m_namedTextures.insert(name, texture);
+
+    return texture;
+}
+
+quint32 SkyGLPainter::cachedImageTexture(const QImage &image)
+{
+    // Stable images (planet discs, constellation art) keep the same buffer for their lifetime,
+    // so their address is a safe cache key.
+    const quintptr key = reinterpret_cast<quintptr>(image.constBits());
+    const auto cached = m_imageTextures.constFind(key);
+    if (cached != m_imageTextures.constEnd())
+        return cached.value();
+
+    const quint32 texture = uploadTexture(image);
+    if (texture)
+        m_imageTextures.insert(key, texture);
+
+    return texture;
+}
+
+void SkyGLPainter::setPen(const QPen &pen)
+{
+    m_penColor = pen.color();
+    m_penWidth = pen.widthF();
+}
+
+void SkyGLPainter::setBrush(const QBrush &brush)
+{
+    m_brushColor = brush.color();
+    m_hasBrush = brush.style() != Qt::NoBrush;
+}
+
+void SkyGLPainter::begin()
+{
+    if (!initialize())
+        return;
+
+    m_proj = m_skyMap->projector();
+
+    const QSize logical = m_widget->size();
+    const double dpr = m_widget->devicePixelRatioF();
+    m_gl->glViewport(0, 0, int(logical.width() * dpr), int(logical.height() * dpr));
+    m_gl->glDisable(GL_DEPTH_TEST);
+    m_gl->glDisable(GL_CULL_FACE);
+    m_gl->glEnable(GL_BLEND);
+    m_gl->glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    m_texturedProgram.bind();
+    m_texturedProgram.setUniformValue("u_resolution", QPointF(logical.width(), logical.height()));
+    m_texturedProgram.setUniformValue("u_texture", 0);
+    m_texturedProgram.release();
+
+    m_solidProgram.bind();
+    m_solidProgram.setUniformValue("u_resolution", QPointF(logical.width(), logical.height()));
+    m_solidProgram.release();
+
+    for (auto &batch : m_points)
+        batch.clear();
+    m_lines.clear();
+    m_lineBatchWidth = -1.0f;
+    m_fills.clear();
+    m_topSprites.clear();
+}
+
+void SkyGLPainter::end()
+{
+    if (!m_ready)
+        return;
+
+    // Bottom to top: fills (ground), lines, stars, then the sprites that must stay on top.
+    flushFills();
+    flushLines();
+    flushPoints();
+    flushSprites(m_topSprites);
+
+    // Leave no vertex attribute state behind for Qt's own compositing pass.
+    m_gl->glDisableVertexAttribArray(0);
+    m_gl->glDisableVertexAttribArray(1);
+    m_gl->glDisableVertexAttribArray(2);
+}
+
+void SkyGLPainter::drawSkyBackground()
+{
+    if (!m_ready)
+        return;
+
+    const QColor background = KStarsData::Instance()->colorScheme()->colorNamed("SkyColor");
+    m_gl->glClearColor(background.redF(), background.greenF(), background.blueF(), background.alphaF());
+    m_gl->glClear(GL_COLOR_BUFFER_BIT);
+}
+
+SkyGLPainter::PointCategory SkyGLPainter::categoryForType(SkyObject::TYPE type)
+{
+    switch (type)
     {
-        // Draw them as bright stars of appropriate color instead of images
-        char spType;
-        //FIXME: do these need i18n?
-        if (planet->name() == xi18n("Sun"))
+        case SkyObject::OPEN_CLUSTER:
+        case SkyObject::ASTERISM:
+            return CAT_OPEN_CLUSTER;
+        case SkyObject::GLOBULAR_CLUSTER:
+            return CAT_GLOBULAR_CLUSTER;
+        case SkyObject::PLANETARY_NEBULA:
+            return CAT_PLANETARY_NEBULA;
+        case SkyObject::GASEOUS_NEBULA:
+        case SkyObject::SUPERNOVA_REMNANT:
+        case SkyObject::DARK_NEBULA:
+            return CAT_GASEOUS_NEBULA;
+        case SkyObject::GALAXY:
+        case SkyObject::QUASAR:
+            return CAT_GALAXY;
+        case SkyObject::GALAXY_CLUSTER:
+            return CAT_GALAXY_CLUSTER;
+        case SkyObject::STAR:
+        case SkyObject::CATALOG_STAR:
+        default:
+            return CAT_STAR;
+    }
+}
+
+QColor SkyGLPainter::colorForSpectralType(char spectralType)
+{
+    QColor color;
+
+    if (spectralType != 'x' && Options::starColorMode() != 0)
+    {
+        // Solid colors instead of the real star colors.
+        switch (Options::starColorMode())
         {
-            spType = 'G';
+            case 1:
+                color.setRgb(255, 0, 0);
+                break;
+            case 2:
+                color.setRgb(0, 0, 0);
+                break;
+            case 3:
+            default:
+                color.setRgb(255, 255, 255);
+                break;
         }
-        else if (planet->name() == xi18n("Mars"))
-        {
-            spType = 'K';
-        }
-        else if (planet->name() == xi18n("Jupiter") || planet->name() == xi18n("Mercury") ||
-                 planet->name() == xi18n("Saturn"))
-        {
-            spType = 'F';
-        }
-        else
-        {
-            spType = 'B';
-        }
-        return addItem(planet, planet->type(), qMin(fakeStarSize, (float)20.), spType);
     }
     else
     {
-        // Draw them as textures
-        bool visible = false;
-        Eigen::Vector2f pos = m_proj->toScreenVec(planet, true, &visible);
-        if (!visible)
-            return false;
+        switch (spectralType)
+        {
+            case 'o':
+            case 'O':
+                color.setRgb(153, 153, 255);
+                break;
+            case 'b':
+            case 'B':
+                color.setRgb(151, 233, 255);
+                break;
+            case 'a':
+            case 'A':
+                color.setRgb(153, 255, 255);
+                break;
+            case 'f':
+            case 'F':
+                color.setRgb(219, 255, 135);
+                break;
+            case 'g':
+            case 'G':
+                color.setRgb(255, 255, 153);
+                break;
+            case 'k':
+            case 'K':
+                color.setRgb(255, 193, 153);
+                break;
+            case 'm':
+            case 'M':
+                color.setRgb(255, 153, 153);
+                break;
+            case 'x':
+                color = m_penColor;
+                break;
+            default:
+                // Unknown spectral types get the same color as 'A' stars, like SkyQPainter.
+                color.setRgb(153, 255, 255);
+                break;
+        }
 
-        //Because Saturn has rings, we inflate its image size by a factor 2.5
-        if (planet->name() == "Saturn")
-            size *= 2.5;
-
-        drawTexturedRectangle(planet->image(), pos, m_proj->findPA(planet, pos.x(), pos.y()), size, size);
-        return true;
+        // Rewrite the saturation from the star color intensity option, as the QPainter backend does.
+        int hue, saturation, value;
+        color.getHsv(&hue, &saturation, &value);
+        saturation = int((Options::starColorIntensity() / 10.0) * 200.0);
+        color.setHsv(hue, qBound(0, saturation, 255), value);
     }
+
+    return color;
+}
+
+void SkyGLPainter::addPoint(const QPointF &pos, SkyObject::TYPE type, float size, const QColor &color)
+{
+    const float half = size / 2.0f;
+    const float x = float(pos.x());
+    const float y = float(pos.y());
+    const TexturedVertex vertex[6] = {
+                                         { x - half, y - half, 0.0f, 0.0f, color.redF(), color.greenF(), color.blueF(), color.alphaF() },
+                                         { x + half, y - half, 1.0f, 0.0f, color.redF(), color.greenF(), color.blueF(), color.alphaF() },
+                                         { x - half, y + half, 0.0f, 1.0f, color.redF(), color.greenF(), color.blueF(), color.alphaF() },
+                                         { x - half, y + half, 0.0f, 1.0f, color.redF(), color.greenF(), color.blueF(), color.alphaF() },
+                                         { x + half, y - half, 1.0f, 0.0f, color.redF(), color.greenF(), color.blueF(), color.alphaF() },
+                                         { x + half, y + half, 1.0f, 1.0f, color.redF(), color.greenF(), color.blueF(), color.alphaF() },
+                                     };
+
+    QVector<TexturedVertex> &batch = m_points[categoryForType(type)];
+    for (const TexturedVertex &v : vertex)
+        batch.append(v);
+}
+
+void SkyGLPainter::addSpectralPoint(const QPointF &pos, SkyObject::TYPE type, float size, char spectralType)
+{
+    addPoint(pos, type, size, colorForSpectralType(spectralType));
+}
+
+void SkyGLPainter::addLine(const QPointF &a, const QPointF &b, const QColor &color)
+{
+    // The line width is global GL state: a batch may only hold one width.
+    if (!m_lines.isEmpty() && m_lineBatchWidth != m_penWidth)
+        flushLines();
+    m_lineBatchWidth = m_penWidth;
+
+    const SolidVertex vertex[2] = {
+                                      { float(a.x()), float(a.y()), color.redF(), color.greenF(), color.blueF(), color.alphaF() },
+                                      { float(b.x()), float(b.y()), color.redF(), color.greenF(), color.blueF(), color.alphaF() },
+                                  };
+
+    for (const SolidVertex &v : vertex)
+        m_lines.append(v);
+}
+
+void SkyGLPainter::addSolidTriangle(const QPointF &a, const QPointF &b, const QPointF &c, const QColor &color)
+{
+    const SolidVertex vertex[3] = {
+                                      { float(a.x()), float(a.y()), color.redF(), color.greenF(), color.blueF(), color.alphaF() },
+                                      { float(b.x()), float(b.y()), color.redF(), color.greenF(), color.blueF(), color.alphaF() },
+                                      { float(c.x()), float(c.y()), color.redF(), color.greenF(), color.blueF(), color.alphaF() },
+                                  };
+
+    for (const SolidVertex &v : vertex)
+        m_fills.append(v);
+}
+
+void SkyGLPainter::queueSprite(const QImage &image, const QVector<QPointF> &corners, const QColor &color,
+                               bool cached)
+{
+    if (image.isNull() || corners.size() != 4)
+        return;
+
+    m_topSprites.append(Sprite { image, corners, color, cached });
+}
+
+void SkyGLPainter::queueTextSprite(const QPointF &pos, const QString &text, const QFont &font, const QColor &color)
+{
+    if (text.isEmpty())
+        return;
+
+    // Rasterize the text into a power-of-two-friendly image, as the QPainter backend does.
+    const QFontMetrics metrics(font);
+    const QRect bounding = metrics.boundingRect(text);
+    int texSize = 2;
+    const int longest = qMax(bounding.width(), bounding.height());
+    while (texSize < longest)
+        texSize *= 2;
+
+    QImage image(texSize, texSize, QImage::Format_ARGB32);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.setFont(font);
+    painter.setPen(color);
+    painter.drawText(0, texSize / 2, text);
+    painter.end();
+
+    const float width = float(image.width());
+    const float height = float(image.height());
+    const QPointF center(pos.x() + 0.5f * width + 10.0f, pos.y() - 10.0f);
+    queueSprite(image, axisAlignedCorners(center, width, height), color);
+}
+
+void SkyGLPainter::flushPoints()
+{
+    if (!m_ready)
+        return;
+
+    static const char *categoryTextures[NUM_POINT_CATEGORIES] = { "star",
+                                                                  "open-cluster",
+                                                                  "globular-cluster",
+                                                                  "gaseous-nebula",
+                                                                  "planetary-nebula",
+                                                                  "galaxy",
+                                                                  "galaxy-cluster" };
+
+    m_texturedProgram.bind();
+    m_gl->glActiveTexture(GL_TEXTURE0);
+
+    for (int category = 0; category < NUM_POINT_CATEGORIES; ++category)
+    {
+        const QVector<TexturedVertex> &batch = m_points[category];
+        if (batch.isEmpty())
+            continue;
+
+        const quint32 texture = namedTexture(QLatin1String(categoryTextures[category]));
+        if (!texture)
+            continue;
+
+        m_texturedBuffer.bind();
+        m_texturedBuffer.allocate(batch.constData(), batch.size() * int(sizeof(TexturedVertex)));
+
+        m_gl->glEnableVertexAttribArray(0);
+        m_gl->glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(TexturedVertex), nullptr);
+        m_gl->glEnableVertexAttribArray(1);
+        m_gl->glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(TexturedVertex),
+                                    reinterpret_cast<const void *>(offsetof(TexturedVertex, u)));
+        m_gl->glEnableVertexAttribArray(2);
+        m_gl->glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(TexturedVertex),
+                                    reinterpret_cast<const void *>(offsetof(TexturedVertex, r)));
+
+        m_gl->glBindTexture(GL_TEXTURE_2D, texture);
+        m_gl->glDrawArrays(GL_TRIANGLES, 0, batch.size());
+        m_gl->glBindTexture(GL_TEXTURE_2D, 0);
+    }
+
+    m_texturedProgram.release();
+}
+
+void SkyGLPainter::flushLines()
+{
+    if (!m_ready || m_lines.isEmpty())
+        return;
+
+    m_solidProgram.bind();
+    m_solidBuffer.bind();
+    m_solidBuffer.allocate(m_lines.constData(), m_lines.size() * int(sizeof(SolidVertex)));
+
+    m_gl->glEnableVertexAttribArray(0);
+    m_gl->glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(SolidVertex), nullptr);
+    m_gl->glEnableVertexAttribArray(1);
+    m_gl->glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(SolidVertex),
+                                reinterpret_cast<const void *>(offsetof(SolidVertex, r)));
+
+    m_gl->glLineWidth(qMax(1.0f, m_lineBatchWidth));
+    m_gl->glDrawArrays(GL_LINES, 0, m_lines.size());
+
+    m_solidProgram.release();
+    m_lines.clear();
+    m_lineBatchWidth = -1.0f;
+}
+
+void SkyGLPainter::flushFills()
+{
+    if (!m_ready || m_fills.isEmpty())
+        return;
+
+    m_solidProgram.bind();
+    m_solidBuffer.bind();
+    m_solidBuffer.allocate(m_fills.constData(), m_fills.size() * int(sizeof(SolidVertex)));
+
+    m_gl->glEnableVertexAttribArray(0);
+    m_gl->glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(SolidVertex), nullptr);
+    m_gl->glEnableVertexAttribArray(1);
+    m_gl->glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(SolidVertex),
+                                reinterpret_cast<const void *>(offsetof(SolidVertex, r)));
+
+    m_gl->glDrawArrays(GL_TRIANGLES, 0, m_fills.size());
+
+    m_solidProgram.release();
+    m_fills.clear();
+}
+
+void SkyGLPainter::flushSprites(const QVector<Sprite> &sprites)
+{
+    if (!m_ready || sprites.isEmpty())
+        return;
+
+    m_texturedProgram.bind();
+    m_gl->glActiveTexture(GL_TEXTURE0);
+
+    QVector<TexturedVertex> vertices;
+    vertices.reserve(6);
+
+    for (const Sprite &sprite : std::as_const(sprites))
+    {
+        if (sprite.image.isNull() || sprite.corners.size() != 4)
+            continue;
+
+        // Stable images keep their texture between frames; transient ones are released after use.
+        quint32 texture = 0;
+        if (sprite.cached)
+            texture = cachedImageTexture(sprite.image);
+        else
+            texture = uploadTexture(sprite.image);
+
+        if (!texture)
+            continue;
+
+        // Corners arrive as top-left, top-right, bottom-right, bottom-left; the texture's
+        // first row is the image top, so the v coordinate grows downwards like the screen.
+        static const float uvs[4][2] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } };
+        static const int triangle[6] = { 0, 1, 2, 0, 2, 3 };
+
+        vertices.clear();
+        for (int i = 0; i < 6; ++i)
+        {
+            const QPointF &corner = sprite.corners[triangle[i]];
+            const float u = uvs[triangle[i]][0];
+            const float v = uvs[triangle[i]][1];
+            vertices.append(TexturedVertex { float(corner.x()), float(corner.y()), u, v, sprite.color.redF(),
+                                             sprite.color.greenF(), sprite.color.blueF(), sprite.color.alphaF() });
+        }
+
+        m_texturedBuffer.bind();
+        m_texturedBuffer.allocate(vertices.constData(), vertices.size() * int(sizeof(TexturedVertex)));
+
+        m_gl->glEnableVertexAttribArray(0);
+        m_gl->glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(TexturedVertex), nullptr);
+        m_gl->glEnableVertexAttribArray(1);
+        m_gl->glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(TexturedVertex),
+                                    reinterpret_cast<const void *>(offsetof(TexturedVertex, u)));
+        m_gl->glEnableVertexAttribArray(2);
+        m_gl->glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(TexturedVertex),
+                                    reinterpret_cast<const void *>(offsetof(TexturedVertex, r)));
+
+        m_gl->glBindTexture(GL_TEXTURE_2D, texture);
+        m_gl->glDrawArrays(GL_TRIANGLES, 0, vertices.size());
+        m_gl->glBindTexture(GL_TEXTURE_2D, 0);
+
+        if (!sprite.cached)
+            deleteTexture(texture);
+    }
+
+    m_texturedProgram.release();
 }
 
 bool SkyGLPainter::drawPointSource(const SkyPoint *loc, float mag, char sp)
 {
-    //If it's surely not visible, just stop now
-    if (!m_proj->checkVisibility(loc))
+    if (!m_ready || !m_proj->checkVisibility(loc))
         return false;
-    return addItem(loc, SkyObject::STAR, starWidth(mag), sp);
+
+    bool visible = false;
+    const Eigen::Vector2f pos = m_proj->toScreenVec(loc, true, &visible);
+    if (!visible)
+        return false;
+
+    addSpectralPoint(QPointF(pos.x(), pos.y()), SkyObject::STAR, starWidth(mag), sp);
+    return true;
 }
 
-void SkyGLPainter::drawSkyPolygon(LineList *list)
+bool SkyGLPainter::drawPlanet(KSPlanetBase *planet)
 {
-    SkyList *points = list->points();
-    bool isVisible, isVisibleLast;
-    SkyPoint *pLast = points->last();
-    Eigen::Vector2f oLast  = m_proj->toScreenVec(pLast, true, &isVisibleLast);
-    // & with the result of checkVisibility to clip away things below horizon
-    isVisibleLast &= m_proj->checkVisibility(pLast);
+    if (!m_ready || !m_proj->checkVisibility(planet))
+        return false;
 
-    //Guess that we will require around the same number of items as in points.
-    QVector<Eigen::Vector2f> polygon;
-    polygon.reserve(points->size());
-    for (int i = 0; i < points->size(); ++i)
+    const float zoom = Options::zoomFactor();
+    float fakeStarSize = (10.0 + std::log10(zoom) - std::log10(MINZOOM)) * (10 - planet->mag()) / 10;
+    fakeStarSize = qMin(fakeStarSize, 20.0f);
+
+    float size = planet->angSize() * dms::PI * zoom / 10800.0;
+
+    bool visible = false;
+    const Eigen::Vector2f pos = m_proj->toScreenVec(planet, true, &visible);
+    if (!visible)
+        return false;
+
+    if (size < fakeStarSize || planet->image().isNull())
     {
-        SkyPoint *pThis = points->at(i);
-        Eigen::Vector2f oThis  = m_proj->toScreenVec(pThis, true, &isVisible);
-        // & with the result of checkVisibility to clip away things below horizon
-        isVisible &= m_proj->checkVisibility(pThis);
+        // Draw the planet as a bright star of the appropriate color instead of an image.
+        char spectralType = 'B';
+        if (planet->name() == xi18n("Sun"))
+            spectralType = 'G';
+        else if (planet->name() == xi18n("Mars"))
+            spectralType = 'K';
+        else if (planet->name() == xi18n("Jupiter") || planet->name() == xi18n("Mercury")
+                 || planet->name() == xi18n("Saturn"))
+            spectralType = 'F';
 
-        if (isVisible && isVisibleLast)
-        {
-            polygon << oThis;
-        }
-        else if (isVisibleLast)
-        {
-            Eigen::Vector2f oMid = m_proj->clipLineVec(pLast, pThis);
-            polygon << oMid;
-        }
-        else if (isVisible)
-        {
-            Eigen::Vector2f oMid = m_proj->clipLineVec(pThis, pLast);
-            polygon << oMid;
-            polygon << oThis;
-        }
-
-        pLast         = pThis;
-        oLast         = oThis;
-        isVisibleLast = isVisible;
+        addSpectralPoint(QPointF(pos.x(), pos.y()), static_cast<SkyObject::TYPE>(planet->type()),
+                         qMin(fakeStarSize, 20.0f), spectralType);
+        return true;
     }
 
-    // false -> makes kstars slower but is always accurate
-    // true -> faster but potentially results in incorrect rendering
-#define KSTARS_ASSUME_CONVEXITY false
-    if (polygon.size())
-    {
-        drawPolygon(polygon, KSTARS_ASSUME_CONVEXITY);
-    }
+    // Saturn's rings need more room than the disc alone.
+    if (planet->name() == "Saturn")
+        size *= 2.5;
+
+    const float angle = m_proj->findPA(planet, pos.x(), pos.y());
+    queueSprite(planet->image(), rotatedCorners(QPointF(pos.x(), pos.y()), size, size, angle), Qt::white, true);
+    return true;
 }
 
-void SkyGLPainter::drawPolygon(const QVector<Eigen::Vector2f> &polygon, bool convex, bool flush_buffers)
+bool SkyGLPainter::drawCatalogObject(const CatalogObject &obj)
 {
-    //Flush all buffers
-    if (flush_buffers)
-    {
-        for (int i = 0; i < NUMTYPES; ++i)
-        {
-            drawBuffer(i);
-        }
-    }
-    glDisable(GL_TEXTURE_2D);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    if (!convex)
-    {
-        //Set up the stencil buffer and disable the color buffer
-        glClear(GL_STENCIL_BUFFER_BIT);
-        glColorMask(0, 0, 0, 0);
-        glEnable(GL_STENCIL_TEST);
-        glStencilFunc(GL_ALWAYS, 0, 0);
-        glStencilOp(GL_INVERT, GL_INVERT, GL_INVERT);
-        //Now draw a triangle fan. Because of the GL_INVERT,
-        //this will fill the stencil buffer with odd-even fill.
-        glEnableClientState(GL_VERTEX_ARRAY);
-        glVertexPointer(2, GL_FLOAT, 0, polygon.data());
-        glDrawArrays(GL_TRIANGLE_FAN, 0, polygon.size());
-        glDisableClientState(GL_VERTEX_ARRAY);
+    if (!m_ready || !m_proj->checkVisibility(&obj))
+        return false;
 
-        //Now draw the stencil:
-        glStencilFunc(GL_NOTEQUAL, 0, 0xffffffff);
-        glColorMask(1, 1, 1, 1);
-        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
-        glBegin(GL_QUADS);
-        glVertex2f(0, 0);
-        glVertex2f(0, m_widget->height());
-        glVertex2f(m_widget->width(), m_widget->height());
-        glVertex2f(m_widget->width(), 0);
-        glEnd();
-        glDisable(GL_STENCIL_TEST);
+    bool visible = false;
+    const Eigen::Vector2f pos = m_proj->toScreenVec(&obj, true, &visible);
+    if (!visible || !m_proj->onScreen(pos))
+        return false;
+
+    const QPointF screenPos(pos.x(), pos.y());
+
+    // Catalog stars (and anything without an extent) are drawn as point sources.
+    float majorAxis = obj.a();
+    if (majorAxis == 0.0)
+        majorAxis = 1.0;
+    const float size = majorAxis * dms::PI * Options::zoomFactor() / 10800.0;
+
+    if (obj.type() == SkyObject::STAR || obj.type() == SkyObject::CATALOG_STAR || size < 1.5f)
+    {
+        addPoint(screenPos, static_cast<SkyObject::TYPE>(obj.type()), qMax(size, starWidth(obj.mag())),
+                 Qt::white);
+        return true;
+    }
+
+    // Deep sky objects become textured billboards sized from their major axis. The QPainter
+    // backend rotates them by the position angle; axis-aligned quads are close enough here.
+    addPoint(screenPos, static_cast<SkyObject::TYPE>(obj.type()), size, Qt::white);
+    return true;
+}
+
+bool SkyGLPainter::drawComet(KSComet *com)
+{
+    if (!m_ready || !m_proj->checkVisibility(com))
+        return false;
+
+    bool visible = false;
+    const Eigen::Vector2f pos = m_proj->toScreenVec(com, true, &visible);
+    if (!visible || !m_proj->onScreen(pos))
+        return false;
+
+    // The coma as a point source; the tail is not rendered in the OpenGL backend yet.
+    double size = com->angSize() * dms::PI * Options::zoomFactor() / 10800.0 / 2;
+    if (size < 1)
+        size = 1;
+
+    addPoint(QPointF(pos.x(), pos.y()), SkyObject::COMET, float(size * 2), Qt::white);
+    return true;
+}
+
+bool SkyGLPainter::drawAsteroid(KSAsteroid *ast)
+{
+    if (!m_ready || !m_proj->checkVisibility(ast))
+        return false;
+
+    bool visible = false;
+    const Eigen::Vector2f pos = m_proj->toScreenVec(ast, true, &visible);
+    if (!visible || !m_proj->onScreen(pos))
+        return false;
+
+    const QColor color = KStarsData::Instance()->colorScheme()->colorNamed("AsteroidColor");
+    const QPointF center(pos.x(), pos.y());
+    addLine(QPointF(center.x() - 1.0, center.y()), QPointF(center.x() + 1.0, center.y()), color);
+    addLine(QPointF(center.x(), center.y() - 1.0), QPointF(center.x(), center.y() + 1.0), color);
+    return true;
+}
+
+bool SkyGLPainter::drawSatellite(Satellite *sat)
+{
+    if (!m_ready)
+        return false;
+
+    KStarsData *data = KStarsData::Instance();
+    sat->HorizontalToEquatorial(data->lst(), data->geo()->lat());
+
+    bool visible = false;
+    const Eigen::Vector2f pos = m_proj->toScreenVec(sat, true, &visible);
+    if (!visible || !m_proj->onScreen(pos))
+        return false;
+
+    const QPointF center(pos.x(), pos.y());
+
+    if (Options::drawSatellitesLikeStars())
+    {
+        addSpectralPoint(center, SkyObject::SATELLITE, 3.5f, 'B');
     }
     else
     {
-        glEnableClientState(GL_VERTEX_ARRAY);
-        glVertexPointer(2, GL_FLOAT, 0, polygon.data());
-        glDrawArrays(GL_POLYGON, 0, polygon.size());
-        glDisableClientState(GL_VERTEX_ARRAY);
+        const QColor color = data->colorScheme()
+                             ->colorNamed(sat->isVisible() ? "VisibleSatColor" : "SatColor");
+        const float half = 1.0f;
+        addSolidTriangle(QPointF(center.x() - half, center.y() - half),
+                         QPointF(center.x() + half, center.y() - half), QPointF(center.x() + half, center.y() + half),
+                         color);
+        addSolidTriangle(QPointF(center.x() - half, center.y() - half),
+                         QPointF(center.x() + half, center.y() + half), QPointF(center.x() - half, center.y() + half),
+                         color);
     }
+
+    if (Options::showSatellitesLabels())
+        data->skyComposite()->satellites()->drawLabel(sat, center);
+
+    return true;
+}
+
+bool SkyGLPainter::drawSupernova(Supernova *sup)
+{
+    if (!m_ready)
+        return false;
+
+    KStarsData *data = KStarsData::Instance();
+    sup->HorizontalToEquatorial(data->lst(), data->geo()->lat());
+
+    bool visible = false;
+    const Eigen::Vector2f pos = m_proj->toScreenVec(sup, true, &visible);
+    if (!visible || !m_proj->onScreen(pos))
+        return false;
+
+    const QColor color = data->colorScheme()->colorNamed("SupernovaColor");
+    const QPointF center(pos.x(), pos.y());
+    addLine(QPointF(center.x() - 2.0, center.y()), QPointF(center.x() + 2.0, center.y()), color);
+    addLine(QPointF(center.x(), center.y() - 2.0), QPointF(center.x(), center.y() + 2.0), color);
+    return true;
+}
+
+void SkyGLPainter::drawSkyLine(SkyPoint *a, SkyPoint *b)
+{
+    if (!m_ready)
+        return;
+
+    bool aVisible, bVisible;
+    const Eigen::Vector2f aScreen = m_proj->toScreenVec(a, true, &aVisible);
+    const Eigen::Vector2f bScreen = m_proj->toScreenVec(b, true, &bVisible);
+
+    if (aVisible && bVisible)
+    {
+        addLine(QPointF(aScreen.x(), aScreen.y()), QPointF(bScreen.x(), bScreen.y()), m_penColor);
+    }
+    else if (aVisible)
+    {
+        const Eigen::Vector2f mid = m_proj->clipLineVec(a, b);
+        addLine(QPointF(aScreen.x(), aScreen.y()), QPointF(mid.x(), mid.y()), m_penColor);
+    }
+    else if (bVisible)
+    {
+        const Eigen::Vector2f mid = m_proj->clipLineVec(b, a);
+        addLine(QPointF(bScreen.x(), bScreen.y()), QPointF(mid.x(), mid.y()), m_penColor);
+    }
+}
+
+void SkyGLPainter::drawSkyPolyline(LineList *list, SkipHashList *skipList, LineListLabel *label)
+{
+    if (!m_ready)
+        return;
+
+    SkyList *points = list->points();
+    if (points->size() < 2)
+        return;
+
+    // Segments are emitted pairwise; clipping uses the neighbouring point, exactly like the
+    // QPainter backend's line strips.
+    bool prevVisible = false;
+    Eigen::Vector2f oPrev = m_proj->toScreenVec(points->at(0).get(), true, &prevVisible);
+    prevVisible &= m_proj->checkVisibility(points->at(0).get());
+
+    for (int i = 1; i < points->size(); ++i)
+    {
+        SkyPoint *pThis = points->at(i).get();
+        bool visible = false;
+        const Eigen::Vector2f oThis = m_proj->toScreenVec(pThis, true, &visible);
+        visible &= m_proj->checkVisibility(pThis);
+
+        const bool doSkip = skipList ? skipList->skip(i) : false;
+
+        if (!doSkip)
+        {
+            if (visible && prevVisible)
+            {
+                addLine(QPointF(oPrev.x(), oPrev.y()), QPointF(oThis.x(), oThis.y()), m_penColor);
+                if (label)
+                    label->updateLabelCandidates(oThis.x(), oThis.y(), list, i);
+            }
+            else if (prevVisible)
+            {
+                const Eigen::Vector2f mid = m_proj->clipLineVec(points->at(i - 1).get(), pThis);
+                addLine(QPointF(oPrev.x(), oPrev.y()), QPointF(mid.x(), mid.y()), m_penColor);
+            }
+            else if (visible)
+            {
+                const Eigen::Vector2f mid = m_proj->clipLineVec(pThis, points->at(i - 1).get());
+                addLine(QPointF(mid.x(), mid.y()), QPointF(oThis.x(), oThis.y()), m_penColor);
+            }
+        }
+
+        oPrev = oThis;
+        prevVisible = visible;
+    }
+}
+
+void SkyGLPainter::drawSkyPolygon(LineList *list, bool forceClip)
+{
+    if (!m_ready)
+        return;
+
+    SkyList *points = list->points();
+    if (points->size() < 3)
+        return;
+
+    bool isVisible, isVisibleLast;
+    SkyPoint *pLast = points->at(points->size() - 1).get();
+    m_proj->toScreenVec(pLast, true, &isVisibleLast);
+    if (forceClip)
+        isVisibleLast &= m_proj->checkVisibility(pLast);
+
+    QVector<QPointF> polygon;
+    polygon.reserve(points->size());
+
+    for (int i = 0; i < points->size(); ++i)
+    {
+        SkyPoint *pThis = points->at(i).get();
+        const Eigen::Vector2f oThis = m_proj->toScreenVec(pThis, true, &isVisible);
+        if (forceClip)
+            isVisible &= m_proj->checkVisibility(pThis);
+
+        if (isVisible && isVisibleLast)
+        {
+            polygon << QPointF(oThis.x(), oThis.y());
+        }
+        else if (isVisibleLast)
+        {
+            const Eigen::Vector2f mid = m_proj->clipLineVec(pLast, pThis);
+            polygon << QPointF(mid.x(), mid.y());
+        }
+        else if (isVisible)
+        {
+            const Eigen::Vector2f mid = m_proj->clipLineVec(pThis, pLast);
+            polygon << QPointF(mid.x(), mid.y());
+            polygon << QPointF(oThis.x(), oThis.y());
+        }
+
+        pLast = pThis;
+        isVisibleLast = isVisible;
+    }
+
+    if (polygon.size() < 3 || !m_hasBrush)
+        return;
+
+    for (const QVector<QPointF> &triangle : triangulatePolygon(polygon))
+        addSolidTriangle(triangle[0], triangle[1], triangle[2], m_brushColor);
 }
 
 void SkyGLPainter::drawHorizon(bool filled, SkyPoint *labelPoint, bool *drawLabel)
 {
-    QVector<Eigen::Vector2f> ground = m_proj->groundPoly(labelPoint, drawLabel);
+    if (!m_ready)
+        return;
 
-    if (ground.size())
+    const QVector<Eigen::Vector2f> ground = m_proj->groundPoly(labelPoint, drawLabel);
+    if (ground.isEmpty())
+        return;
+
+    QVector<QPointF> polygon;
+    polygon.reserve(ground.size());
+    for (const Eigen::Vector2f &point : ground)
+        polygon << QPointF(point.x(), point.y());
+
+    if (filled)
     {
-        if (filled)
-        {
-            glDisableClientState(GL_COLOR_ARRAY);
-            drawPolygon(ground, false, false);
-        }
-        else
-        {
-            glDisable(GL_TEXTURE_2D);
-            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-            glEnableClientState(GL_VERTEX_ARRAY);
-            glVertexPointer(2, GL_FLOAT, 0, ground.data());
-            glDrawArrays(GL_LINE_LOOP, 0, ground.size());
-            glDisableClientState(GL_VERTEX_ARRAY);
-        }
+        if (!m_hasBrush)
+            return;
+
+        for (const QVector<QPointF> &triangle : triangulatePolygon(polygon))
+            addSolidTriangle(triangle[0], triangle[1], triangle[2], m_brushColor);
+    }
+    else
+    {
+        // Close the loop by drawing the segment from the last point back to the first.
+        for (int i = 0; i < polygon.size(); ++i)
+            addLine(polygon[i], polygon[(i + 1) % polygon.size()], m_penColor);
     }
 }
 
-//This implementation is *correct* but slow.
-void SkyGLPainter::drawSkyPolyline(LineList *list, SkipHashList *skipList, LineListLabel *label)
+bool SkyGLPainter::drawConstellationArtImage(ConstellationsArt *obj)
 {
-    glDisable(GL_TEXTURE_2D);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glBegin(GL_LINE_STRIP);
-    SkyList *points = list->points();
-    bool isVisible, isVisibleLast;
-    Eigen::Vector2f oLast = m_proj->toScreenVec(points->first(), true, &isVisibleLast);
-    // & with the result of checkVisibility to clip away things below horizon
-    isVisibleLast &= m_proj->checkVisibility(points->first());
-    if (isVisibleLast)
-    {
-        glVertex2fv(oLast.data());
-    }
+    if (!m_ready)
+        return false;
 
-    for (int i = 1; i < points->size(); ++i)
-    {
-        Eigen::Vector2f oThis = m_proj->toScreenVec(points->at(i), true, &isVisible);
-        // & with the result of checkVisibility to clip away things below horizon
-        isVisible &= m_proj->checkVisibility(points->at(i));
+    const double zoom = Options::zoomFactor();
 
-        bool doSkip = (skipList ? skipList->skip(i) : false);
-        //This tells us whether we need to end the current line or whether we
-        //are to keep drawing into it. If we skip, then we are going to have to end.
-        bool shouldEnd = doSkip;
+    obj->EquatorialToHorizontal(KStarsData::Instance()->lst(), KStarsData::Instance()->geo()->lat());
 
-        if (!doSkip)
-        {
-            if (isVisible && isVisibleLast)
-            {
-                glVertex2fv(oThis.data());
-                if (label)
-                {
-                    label->updateLabelCandidates(oThis.x(), oThis.y(), list, i);
-                }
-            }
-            else if (isVisibleLast)
-            {
-                Eigen::Vector2f oMid = m_proj->clipLineVec(points->at(i - 1), points->at(i));
-                glVertex2fv(oMid.data());
-                //If the last point was visible but this one isn't we are at
-                //the end of a strip, so we need to end
-                shouldEnd = true;
-            }
-            else if (isVisible)
-            {
-                Eigen::Vector2f oMid = m_proj->clipLineVec(points->at(i), points->at(i - 1));
-                glVertex2fv(oMid.data());
-                glVertex2fv(oThis.data());
-            }
-        }
+    bool visible = false;
+    const Eigen::Vector2f center = m_proj->toScreenVec(obj, true, &visible);
+    if (!visible || !m_proj->onScreen(center))
+        return false;
 
-        if (shouldEnd)
-        {
-            glEnd();
-            glBegin(GL_LINE_STRIP);
-            if (isVisible)
-            {
-                glVertex2fv(oThis.data());
-            }
-        }
+    const float angle = m_proj->findPA(obj, center.x(), center.y());
+    const float width = obj->getWidth() * 60 * dms::PI * zoom / 10800.0f;
+    const float height = obj->getHeight() * 60 * dms::PI * zoom / 10800.0f;
 
-        isVisibleLast = isVisible;
-    }
-    glEnd();
+    queueSprite(obj->image(), rotatedCorners(QPointF(center.x(), center.y()), width, height, angle), Qt::white,
+                true);
+    return true;
 }
-
-//FIXME: implement these two
 
 void SkyGLPainter::drawObservingList(const QList<SkyObject *> &obs)
 {
-    // TODO: Generalize to drawTargetList or something like that. Make
-    // texture changeable etc.
-    // TODO: Draw labels when required
+    if (!m_ready)
+        return;
 
-    for (auto obj : obs)
+    const QImage marker = TextureManager::getImage("obslistsymbol");
+    if (marker.isNull())
+        return;
+
+    for (SkyObject *obj : obs)
     {
         if (!m_proj->checkVisibility(obj))
             continue;
-        bool visible;
-        Eigen::Vector2f vec = m_proj->toScreenVec(obj, true, &visible);
-        if (!visible || !m_proj->onScreen(vec))
+
+        bool visible = false;
+        const Eigen::Vector2f pos = m_proj->toScreenVec(obj, true, &visible);
+        if (!visible || !m_proj->onScreen(pos))
             continue;
-        const float size = 30.;
-        QImage obsmarker = TextureManager::getImage("obslistsymbol");
-        drawTexturedRectangle(obsmarker, vec, 0, size, size);
+
+        const float size = 30.0f;
+        queueSprite(marker, axisAlignedCorners(QPointF(pos.x(), pos.y()), size, size), Qt::white);
     }
 }
 
 void SkyGLPainter::drawFlags()
 {
-    KStarsData *data = KStarsData::Instance();
-    SkyPoint *point;
-    QImage image;
-    const QString label;
-    bool visible = false;
-    Eigen::Vector2f vec;
-    int i;
+    if (!m_ready)
+        return;
 
-    for (i = 0; i < data->skyComposite()->flags()->size(); i++)
+    KStarsData *data = KStarsData::Instance();
+    FlagComponent *flags = data->skyComposite()->flags();
+
+    for (int i = 0; i < flags->size(); ++i)
     {
-        point = data->skyComposite()->flags()->pointList().at(i);
-        image = data->skyComposite()->flags()->image(i);
+        SkyPoint *point = flags->pointList().at(i).get();
+        const QImage image = flags->imageName(i) == "Default" ? TextureManager::getImage("defaultflag")
+                             : flags->image(i);
+        if (image.isNull())
+            continue;
 
         // Set Horizontal coordinates
         point->EquatorialToHorizontal(data->lst(), data->geo()->lat());
 
-        // Get flag position on screen
-        vec = m_proj->toScreenVec(point, true, &visible);
-
-        // Return if flag is not visible
-        if (!visible || !m_proj->onScreen(vec))
+        bool visible = false;
+        const Eigen::Vector2f pos = m_proj->toScreenVec(point, true, &visible);
+        if (!visible || !m_proj->onScreen(pos))
             continue;
 
-        const QImage &img =
-            data->skyComposite()->flags()->imageName(i) == "Default" ? TextureManager::getImage("defaultflag") : image;
-
-        drawTexturedRectangle(img, vec, 0, img.width(), img.height());
-        drawText(vec.x(), vec.y(), data->skyComposite()->flags()->label(i), QFont("Courier New", 10, QFont::Bold),
-                 data->skyComposite()->flags()->labelColor(i));
+        queueSprite(image, axisAlignedCorners(QPointF(pos.x(), pos.y()), float(image.width()), float(image.height())),
+                    Qt::white);
+        queueTextSprite(QPointF(pos.x(), pos.y()), flags->label(i), QFont("Courier New", 10, QFont::Bold),
+                        flags->labelColor(i));
     }
 }
 
-void SkyGLPainter::drawText(int x, int y, const QString text, QFont font, QColor color)
+bool SkyGLPainter::drawHips(bool useCache)
 {
-    // Return if text is empty
-    if (text.isEmpty())
-        return;
-
-    int longest, tex_size = 2;
-
-    // Get size of text
-    QFontMetrics fm(font);
-    const QRect bounding_rect = fm.boundingRect(text);
-
-    // Compute texture size
-    if (bounding_rect.width() > bounding_rect.height())
-        longest = bounding_rect.width();
-    else
-        longest = bounding_rect.height();
-
-    while (tex_size < longest)
-    {
-        tex_size *= 2;
-    }
-
-    // Create image of text
-    QImage text_image(tex_size, tex_size, QImage::Format_ARGB32);
-    text_image.fill(Qt::transparent);
-    QPainter p(&text_image);
-    p.setFont(font);
-    p.setPen(color);
-    p.drawText(0, tex_size / 2, text);
-    p.end();
-
-    // Create texture
-    float w  = text_image.width();
-    float h  = text_image.height();
-    float vx = x + 0.5 * w + 10;
-    float vy = y - 10;
-    drawTexturedRectangle(text_image, Eigen::Vector2f(vx, vy), 0, w, h);
-}
-
-bool SkyGLPainter::drawConstellationArtImage(ConstellationsArt *obj)
-{
-}
-
-void SkyGLPainter::drawSkyLine(SkyPoint *a, SkyPoint *b)
-{
-    bool aVisible, bVisible;
-    Eigen::Vector2f aScreen = m_proj->toScreenVec(a, true, &aVisible);
-    Eigen::Vector2f bScreen = m_proj->toScreenVec(b, true, &bVisible);
-
-    glDisable(GL_TEXTURE_2D);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glBegin(GL_LINE_STRIP);
-
-    //THREE CASES:
-    if (aVisible && bVisible)
-    {
-        //Both a,b visible, so paint the line normally:
-        glVertex2fv(aScreen.data());
-        glVertex2fv(bScreen.data());
-    }
-    else if (aVisible)
-    {
-        //a is visible but b isn't:
-        glVertex2fv(aScreen.data());
-        glVertex2fv(m_proj->clipLineVec(a, b).data());
-    }
-    else if (bVisible)
-    {
-        //b is visible but a isn't:
-        glVertex2fv(bScreen.data());
-        glVertex2fv(m_proj->clipLineVec(b, a).data());
-    } //FIXME: what if both are offscreen but the line isn't?
-
-    glEnd();
-}
-
-void SkyGLPainter::drawSkyBackground()
-{
-    glDisable(GL_TEXTURE_2D);
-    QColor bg = KStarsData::Instance()->colorScheme()->colorNamed("SkyColor");
-    glClearColor(bg.redF(), bg.greenF(), bg.blueF(), bg.alphaF());
-    glClear(GL_COLOR_BUFFER_BIT);
-}
-
-void SkyGLPainter::end()
-{
-    for (int i = 0; i < NUMTYPES; ++i)
-    {
-        drawBuffer(i);
-    }
-}
-
-void SkyGLPainter::begin()
-{
-    m_proj = m_sm->projector();
-
-    //Load ortho projection
-    glViewport(0, 0, m_widget->width(), m_widget->height());
-    glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    glOrtho(0, m_widget->width(), m_widget->height(), 0, -1, 1);
-
-    //reset modelview matrix
-    glMatrixMode(GL_MODELVIEW);
-    glLoadIdentity();
-
-    //Set various parameters
-    glDisable(GL_LIGHTING);
-    glDisable(GL_COLOR_MATERIAL);
-    glDisable(GL_CULL_FACE);
-    glDisable(GL_DEPTH_TEST);
-    glDepthMask(GL_FALSE);
-    glPointSize(1.);
-    glEnable(GL_POINT_SMOOTH);
-    glEnable(GL_LINE_SMOOTH);
-    glEnable(GL_POLYGON_SMOOTH);
-    glLineStipple(1, 0xCCCC);
-    glEnable(GL_BLEND);
-
-    glClearStencil(0);
-}
-
-void SkyGLPainter::setBrush(const QBrush &brush)
-{
-    Q_UNUSED(brush);
-    /*
-    QColor c = brush.color();
-    m_pen = Eigen::Vector4f( c.redF(), c.greenF(), c.blueF(), c.alphaF() );
-    glColor4fv( m_pen.data() );
-    */
-}
-
-void SkyGLPainter::setPen(const QPen &pen)
-{
-    QColor c = pen.color();
-    m_pen    = Eigen::Vector4f(c.redF(), c.greenF(), c.blueF(), c.alphaF());
-    glColor4fv(m_pen.data());
-    glLineWidth(pen.widthF());
-    if (pen.style() != Qt::SolidLine)
-    {
-        glEnable(GL_LINE_STIPPLE);
-    }
-    else
-    {
-        glDisable(GL_LINE_STIPPLE);
-    }
-}
-
-void SkyGLPainter::drawSatellite(Satellite *sat)
-{
-    KStarsData *data = KStarsData::Instance();
-    bool visible     = false;
-    Eigen::Vector2f pos, vertex;
-
-    sat->HorizontalToEquatorial(data->lst(), data->geo()->lat());
-
-    pos = m_proj->toScreenVec(sat, true, &visible);
-
-    if (!visible || !m_proj->onScreen(pos))
-        return;
-
-    if (Options::drawSatellitesLikeStars())
-    {
-        drawPointSource(sat, 3.5, 'B');
-    }
-    else
-    {
-        if (sat->isVisible())
-            setPen(data->colorScheme()->colorNamed("VisibleSatColor"));
-        else
-            setPen(data->colorScheme()->colorNamed("SatColor"));
-
-        glDisable(GL_TEXTURE_2D);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glBegin(GL_QUADS);
-
-        vertex = pos + Eigen::Vector2f(-1.0, -1.0);
-        glVertex2fv(vertex.data());
-        vertex = pos + Eigen::Vector2f(1.0, -1.0);
-        glVertex2fv(vertex.data());
-        vertex = pos + Eigen::Vector2f(1.0, 1.0);
-        glVertex2fv(vertex.data());
-        vertex = pos + Eigen::Vector2f(-1.0, 1.0);
-        glVertex2fv(vertex.data());
-
-        glEnd();
-    }
-
-    if (Options::showSatellitesLabels())
-        data->skyComposite()->satellites()->drawLabel(sat, QPointF(pos.x(), pos.y()));
-}
-
-bool SkyGLPainter::drawSupernova(Supernova *sup)
-{
-    KStarsData *data = KStarsData::Instance();
-    bool visible     = false;
-    Eigen::Vector2f pos, vertex;
-
-    sup->HorizontalToEquatorial(data->lst(), data->geo()->lat());
-
-    pos = m_proj->toScreenVec(sup, true, &visible);
-
-    if (!visible || !m_proj->onScreen(pos))
+    if (!m_ready)
         return false;
-    setPen(data->colorScheme()->colorNamed("SupernovaColor"));
 
-    glDisable(GL_TEXTURE_2D);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    const int width = m_widget->width();
+    const int height = m_widget->height();
+    if (width <= 0 || height <= 0)
+        return false;
 
-    glBegin(GL_LINES);
-    vertex = pos + Eigen::Vector2f(2.0, 0.0);
-    glVertex2fv(vertex.data());
-    vertex = pos + Eigen::Vector2f(-2.0, 0.0);
-    glVertex2fv(vertex.data());
-    glEnd();
+    const double zoom = Options::zoomFactor();
+    const bool sameView = (width == m_hipsViewWidth && height == m_hipsViewHeight && zoom == m_hipsViewZoom);
 
-    glBegin(GL_LINES);
-    vertex = pos + Eigen::Vector2f(0.0, 2.0);
-    glVertex2fv(vertex.data());
-    vertex = pos + Eigen::Vector2f(0.0, -2.0);
-    glVertex2fv(vertex.data());
-    glEnd();
+    if (!(useCache && !m_hipsImage.isNull() && sameView && m_hipsTimer.elapsed() < 5000))
+    {
+        m_hipsImage = QImage(width, height, QImage::Format_ARGB32_Premultiplied);
+        m_hipsImage.fill(Qt::transparent);
+        const bool rendered = m_hipsRenderer->render(quint16(width), quint16(height), &m_hipsImage, m_proj);
+        m_hipsViewWidth = width;
+        m_hipsViewHeight = height;
+        m_hipsViewZoom = zoom;
+        m_hipsTimer.restart();
+        ++m_hipsVersion;
 
+        if (!rendered)
+            return false;
+    }
+
+    if (m_hipsTexture == 0 || m_hipsTextureVersion != m_hipsVersion)
+    {
+        deleteTexture(m_hipsTexture);
+        m_hipsTexture = uploadTexture(m_hipsImage);
+        m_hipsTextureVersion = m_hipsVersion;
+    }
+
+    if (!m_hipsTexture)
+        return false;
+
+    // Draw the survey image immediately: it belongs below the sky objects flushed by end().
+    m_texturedProgram.bind();
+    m_gl->glActiveTexture(GL_TEXTURE0);
+
+    QVector<TexturedVertex> vertices = {
+                                           { 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f },
+                                           { float(width), 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f },
+                                           { float(width), float(height), 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },
+                                           { float(width), float(height), 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },
+                                           { 0.0f, float(height), 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },
+                                           { 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f },
+                                       };
+
+    m_texturedBuffer.bind();
+    m_texturedBuffer.allocate(vertices.constData(), vertices.size() * int(sizeof(TexturedVertex)));
+
+    m_gl->glEnableVertexAttribArray(0);
+    m_gl->glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(TexturedVertex), nullptr);
+    m_gl->glEnableVertexAttribArray(1);
+    m_gl->glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(TexturedVertex),
+                                reinterpret_cast<const void *>(offsetof(TexturedVertex, u)));
+    m_gl->glEnableVertexAttribArray(2);
+    m_gl->glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(TexturedVertex),
+                                reinterpret_cast<const void *>(offsetof(TexturedVertex, r)));
+
+    m_gl->glBindTexture(GL_TEXTURE_2D, m_hipsTexture);
+    m_gl->glDrawArrays(GL_TRIANGLES, 0, vertices.size());
+    m_gl->glBindTexture(GL_TEXTURE_2D, 0);
+
+    m_texturedProgram.release();
     return true;
+}
+
+bool SkyGLPainter::drawEarthShadow(KSEarthShadow *shadow)
+{
+    // Eclipse shadows are not rendered in the OpenGL backend yet.
+    Q_UNUSED(shadow)
+    return false;
+}
+
+#ifdef HAVE_INDI
+bool SkyGLPainter::drawMosaicPanel(MosaicTiles *obj)
+{
+    // Mosaic panels are not rendered in the OpenGL backend yet.
+    Q_UNUSED(obj)
+    return false;
+}
+#endif
+
+bool SkyGLPainter::drawTerrain(bool useCache)
+{
+    // Terrain rendering is not available in the OpenGL backend yet.
+    Q_UNUSED(useCache)
+    return false;
+}
+
+bool SkyGLPainter::drawImageOverlay(const QList<ImageOverlay> *imageOverlays, bool useCache)
+{
+    // Image overlays are not rendered in the OpenGL backend yet.
+    Q_UNUSED(imageOverlays)
+    Q_UNUSED(useCache)
+    return false;
 }

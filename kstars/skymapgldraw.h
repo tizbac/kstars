@@ -9,30 +9,43 @@
 
 #include "skymapdrawabstract.h"
 
-#include <QGLWidget>
-/**
- *@short This class draws the SkyMap using OpenGL. It
- * implements SkyMapDrawAbstract
- *@version 1.0
- *@author Akarsh Simha <akarsh.simha@kdemail.net>
- */
+#include <QOpenGLWidget>
 
-class SkyMapGLDraw : public QGLWidget, public SkyMapDrawAbstract
+class SkyGLPainter;
+
+/**
+ * @brief Draws the SkyMap with OpenGL (core profile) instead of the QPainter backend.
+ *
+ * The sky itself — stars, catalog objects, lines, planets and the ground — is rendered by
+ * @ref SkyGLPainter through GLSL shaders. Labels and interface overlays (FOV symbols,
+ * telescope markers, the zoom box) are composited with QPainter on top, like in the
+ * QPainter backend.
+ *
+ * Mouse and wheel events are not handled here: they propagate to the @ref SkyMap as they do
+ * for @ref SkyMapQDraw.
+ */
+class SkyMapGLDraw : public QOpenGLWidget, public SkyMapDrawAbstract
 {
         Q_OBJECT
 
     public:
         /**
-             *@short Constructor
-             */
-        explicit SkyMapGLDraw(SkyMap *parent);
+         * @brief Constructor.
+         * @param sm The SkyMap this widget draws for.
+         */
+        explicit SkyMapGLDraw(SkyMap *sm);
+
+        ~SkyMapGLDraw() override;
 
     protected:
-        virtual void paintEvent(QPaintEvent *e);
+        /// Satisfies SkyMapDrawAbstract's contract; QOpenGLWidget::paintEvent drives paintGL().
+        void paintEvent(QPaintEvent *e) override;
+        void initializeGL() override;
+        void resizeGL(int width, int height) override;
+        void paintGL() override;
 
-        virtual void initializeGL();
-
-        virtual void resizeGL(int, int);
+    private:
+        SkyGLPainter *m_painter { nullptr };
 };
 
-#endif
+#endif // SKYMAPGLDRAW_H_

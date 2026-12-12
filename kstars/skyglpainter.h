@@ -1,69 +1,207 @@
 /*
+    SkyPainter OpenGL backend: core-profile GL renderer for the skymap
     SPDX-FileCopyrightText: 2010 Henry de Valence <hdevalence@gmail.com>
 
     SPDX-License-Identifier: GPL-2.0-or-later
 */
 
-#ifndef SKYGLPAINTER_H
-#define SKYGLPAINTER_H
+#pragma once
 
-#include <cstddef>
-#include <Eigen/Core>
-
-#include "skypainter.h"
 #include "skyobjects/skyobject.h"
-#include "projections/projector.h"
+#include "skypainter.h"
 
-class QGLWidget;
+#include <QColor>
+#include <QElapsedTimer>
+#include <QOpenGLBuffer>
+#include <QOpenGLShaderProgram>
+#include <QFont>
+#include <QHash>
+#include <QImage>
+#include <QPointF>
+#include <QVector>
 
+class QOpenGLContext;
+class QOpenGLFunctions;
+class QOpenGLWidget;
+class HIPSRenderer;
+class Projector;
+
+/**
+ * @brief Ear-clipping triangulation of a simple (possibly concave) polygon.
+ *
+ * The OpenGL backend has no fixed-function polygon filling, so concave regions such as the
+ * ground below the horizon are triangulated on the CPU and drawn as a triangle list.
+ * @param polygon The polygon vertices, in screen coordinates.
+ * @return One entry per triangle, with its three vertices in order. Empty when the polygon
+ *         has fewer than three vertices or is degenerate.
+ */
+QVector<QVector<QPointF>> triangulatePolygon(const QVector<QPointF> &polygon);
+
+/**
+ * @brief Draws the skymap with OpenGL, without regard to the QPainter backend.
+ *
+ * This is the core-profile implementation of @ref SkyPainter: stars, catalog objects and
+ * planets are textured quads, lines and fills are vertex batches, and everything goes through
+ * GLSL shaders — no fixed-function pipeline. Labels and interface overlays are not drawn here;
+ * they are composited with QPainter on top by @ref SkyMapGLDraw.
+ *
+ * All GL resources are created lazily by initialize(), which must be called with a current
+ * context; the objects are recreated automatically if the context is lost.
+ */
 class SkyGLPainter : public SkyPainter
 {
     public:
-        explicit SkyGLPainter(QGLWidget *widget);
-        bool drawPlanet(KSPlanetBase *planet) override;
-        bool drawPointSource(const SkyPoint *loc, float mag, char sp = 'A') override;
-        void drawSkyPolygon(LineList *list, bool forceClip = true) override;
-        void drawSkyPolyline(LineList *list, SkipHashList *skipList = nullptr,
-                             LineListLabel *label = nullptr) override;
-        void drawSkyLine(SkyPoint *a, SkyPoint *b) override;
+        explicit SkyGLPainter(QOpenGLWidget * widget, SkyMap * map);
+        ~SkyGLPainter() override;
+
+        // *********************** SkyPainter interface *********************** //
+
+        void setPen(const QPen & pen) override;
+        void setBrush(const QBrush & brush) override;
+        void begin() override;
+        void end() override;
         void drawSkyBackground() override;
+        void drawSkyLine(SkyPoint * a, SkyPoint * b) override;
+        void drawSkyPolyline(LineList * list, SkipHashList *skipList = nullptr,
+                             LineListLabel *label = nullptr) override;
+        void drawSkyPolygon(LineList * list, bool forceClip = true) override;
+        bool drawComet(KSComet * com) override;
+        bool drawAsteroid(KSAsteroid * ast) override;
+        bool drawPointSource(const SkyPoint * loc, float mag, char sp = 'A') override;
+        bool drawCatalogObject(const CatalogObject & obj) override;
+        bool drawPlanet(KSPlanetBase * planet) override;
+        bool drawEarthShadow(KSEarthShadow * shadow) override;
         void drawObservingList(const QList<SkyObject *> &obs) override;
         void drawFlags() override;
-        void end() override;
-        void begin() override;
-        void setBrush(const QBrush &brush) override;
-        void setPen(const QPen &pen) override;
+        bool drawSatellite(Satellite * sat) override;
+        bool drawSupernova(Supernova * sup) override;
         void drawHorizon(bool filled, SkyPoint *labelPoint = nullptr,
                          bool *drawLabel = nullptr) override;
-        bool drawSatellite(Satellite *sat) override;
-        bool drawSupernova(Supernova *sup) override;
-        void drawText(int x, int y, const QString text, QFont font, QColor color);
-        bool drawConstellationArtImage(ConstellationsArt *obj) override;
+        bool drawConstellationArtImage(ConstellationsArt * obj) override;
+#ifdef HAVE_INDI
+        bool drawMosaicPanel(MosaicTiles * obj) override;
+#endif
         bool drawHips(bool useCache = false) override;
+        bool drawTerrain(bool useCache = false) override;
+        bool drawImageOverlay(const QList<ImageOverlay> *imageOverlays, bool useCache = false) override;
+
+        /**
+         * @brief Create (or recreate after a context loss) the shader and buffer objects.
+         * @return true when the renderer is ready to draw. Must be called with a current
+         *         GL context; begin() calls it automatically.
+         */
+        bool initialize();
 
     private:
-        bool addItem(SkyPoint *p, int type, float width, char sp = 'a');
-        void drawBuffer(int type);
-        void drawPolygon(const QVector<Eigen::Vector2f> &poly, bool convex = true,
-                         bool flush_buffers = true);
+        /// A vertex of a textured quad: screen position, texture coordinates and color.
+        struct TexturedVertex
+        {
+            float x, y;
+            float u, v;
+            float r, g, b, a;
+        };
 
-        /** Render textured rectangle on screeen. Parameters are texture
-             *  to be used, position, orientation and size of rectangle*/
-        void drawTexturedRectangle(const QImage &img, const Eigen::Vector2f &pos, const float angle,
-                                   const float sizeX, const float sizeY);
+        /// A vertex of a solid line or fill: screen position and color.
+        struct SolidVertex
+        {
+            float x, y;
+            float r, g, b, a;
+        };
 
-        const Projector *m_proj;
+        /// A textured rectangle queued for drawing (planet image, constellation art, text, HiPS).
+        struct Sprite
+        {
+            QImage image;
+            /// The four quad corners in screen coordinates: top-left, top-right, bottom-right, bottom-left.
+            QVector < QPointF > corners;
+            QColor color { Qt::white };
+            /// True for images with a stable buffer (planet discs, constellation art) whose
+            /// texture can be cached; transient images are uploaded and released per frame.
+            bool cached { false };
+        };
 
-        Eigen::Vector4f m_pen;
-        static const int BUFSIZE = 512;
-        ///FIXME: what kind of TYPE_UNKNOWN objects are there?
-        static const int NUMTYPES = (int)SkyObject::TYPE_UNKNOWN + 1;
-        static Eigen::Vector2f m_vertex[NUMTYPES][6 * BUFSIZE];
-        static Eigen::Vector2f m_texcoord[NUMTYPES][6 * BUFSIZE];
-        static Eigen::Vector3f m_color[NUMTYPES][6 * BUFSIZE];
-        static int m_idx[NUMTYPES];
-        static bool m_init;  ///< keep track of whether we have filled the texcoord array
-        QGLWidget *m_widget; // Pointer to (GL) widget on which we are painting
+        /// Texture categories for the batched point pass; mirrors the QPainter symbol mapping.
+        enum PointCategory
+        {
+            CAT_STAR = 0,
+            CAT_OPEN_CLUSTER,
+            CAT_GLOBULAR_CLUSTER,
+            CAT_GASEOUS_NEBULA,
+            CAT_PLANETARY_NEBULA,
+            CAT_GALAXY,
+            CAT_GALAXY_CLUSTER,
+            NUM_POINT_CATEGORIES
+        };
+
+        bool compilePrograms();
+        void setupBuffers();
+
+        /// Texture for a named image from the TextureManager, cached by name.
+        quint32 namedTexture(const QString & name);
+        /// Upload an image to a new texture; the caller owns it and must deleteTexture().
+        quint32 uploadTexture(const QImage & image);
+        void deleteTexture(quint32 texture);
+        /// Texture for a stable image (planet, constellation art), cached by its address.
+        quint32 cachedImageTexture(const QImage & image);
+
+        void addPoint(const QPointF & pos, SkyObject::TYPE type, float size, const QColor & color);
+        /// addPoint() with the star color picked from the spectral type and the star color options.
+        void addSpectralPoint(const QPointF & pos, SkyObject::TYPE type, float size, char spectralType);
+        void addLine(const QPointF & a, const QPointF & b, const QColor & color);
+        void addSolidTriangle(const QPointF & a, const QPointF & b, const QPointF & c, const QColor & color);
+        void queueSprite(const QImage & image, const QVector < QPointF > &corners, const QColor & color,
+                         bool cached = false);
+        /// Rasterize @a text and queue it as a sprite anchored at @a pos.
+        void queueTextSprite(const QPointF & pos, const QString & text, const QFont & font, const QColor & color);
+
+        void flushFills();
+        void flushLines();
+        void flushPoints();
+        void flushSprites(const QVector < Sprite > &sprites);
+
+        static PointCategory categoryForType(SkyObject::TYPE type);
+        /// Color of a star of the given spectral type, honouring the star color options.
+        QColor colorForSpectralType(char spectralType);
+
+        QOpenGLWidget *m_widget;
+        SkyMap *m_skyMap;
+        const Projector *m_proj { nullptr };
+        QOpenGLFunctions *m_gl { nullptr };
+        QOpenGLContext *m_context { nullptr };
+        bool m_ready { false };
+
+        /// Textured quads: a_pos, a_uv, a_color, sampled through u_texture.
+        QOpenGLShaderProgram m_texturedProgram;
+        /// Solid lines and fills: a_pos, a_color.
+        QOpenGLShaderProgram m_solidProgram;
+        QOpenGLBuffer m_texturedBuffer;
+        QOpenGLBuffer m_solidBuffer;
+
+        QVector < TexturedVertex > m_points[NUM_POINT_CATEGORIES];
+        QVector < SolidVertex > m_lines;
+        /// Pen width the current line batch was queued with; a change flushes the batch.
+        float m_lineBatchWidth { -1.0f };
+        QVector < SolidVertex > m_fills;
+        /// Planets, constellation art, markers and text: above the stars.
+        QVector < Sprite > m_topSprites;
+
+        QHash < QString, quint32 > m_namedTextures;
+        QHash < quintptr, quint32 > m_imageTextures;
+
+        QColor m_penColor { Qt::white };
+        float m_penWidth { 1.0f };
+        QColor m_brushColor { Qt::white };
+        bool m_hasBrush { true };
+
+        // HiPS cache, mirroring the QPainter backend's refresh behavior
+        HIPSRenderer *m_hipsRenderer { nullptr };
+        QImage m_hipsImage;
+        QElapsedTimer m_hipsTimer;
+        int m_hipsViewWidth { -1 };
+        int m_hipsViewHeight { -1 };
+        double m_hipsViewZoom { -1 };
+        /// The HiPS texture is re-uploaded only when m_hipsImage was re-rendered.
+        quint32 m_hipsTexture { 0 };
+        qint64 m_hipsVersion { 0 };
+        qint64 m_hipsTextureVersion { -1 };
 };
-
-#endif // SKYGLPAINTER_H

@@ -1076,6 +1076,8 @@ SET(kstars_extra_kstars_SRCS
     kstarssplash.cpp
     skymap.cpp
     skymapdrawabstract.cpp
+    skyglpainter.cpp
+    skymapgldraw.cpp
     skymapqdraw.cpp
     skymapevents.cpp
     skyqpainter.cpp
@@ -1480,6 +1482,7 @@ IF (NOT ANDROID)
             KF6::Notifications
             Qt6::DBus
             Qt6::SvgWidgets
+            Qt6::OpenGLWidgets
         )
     endif()
 

@@ -11,7 +11,6 @@
 
 #include <config-kstars.h>
 
-class QGLWidget;
 class QImage;
 
 /**
@@ -36,16 +35,6 @@ class TextureManager : public QObject
          * Clear the cache and discover the directories to load textures from.
          */
         static void discoverTextureDirs();
-#ifdef HAVE_OPENGL
-        /**
-         *  Bind OpenGL texture. Acts similarly to getImage but does
-         *  nothing if image is not found in the end
-         */
-        static void bindTexture(const QString &name, QGLWidget *cxt);
-
-        /** Bind OpenGL texture using QImage as source */
-        static void bindFromImage(const QImage &image, QGLWidget *cxt);
-#endif
 
     private:
         /** Shorthand for iterator to hashtable */

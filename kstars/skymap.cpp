@@ -23,9 +23,7 @@
 #include "ksutils.h"
 #include "Options.h"
 #include "skymapcomposite.h"
-#ifdef HAVE_OPENGL
 #include "skymapgldraw.h"
-#endif
 #include "skymapqdraw.h"
 #include "starhopperdialog.h"
 #include "starobject.h"
@@ -275,7 +273,8 @@ SkyMap::SkyMap()
     connect(this, &SkyMap::objectChanged, m_objBox, &InfoBoxWidget::slotObjectChanged);
     connect(this, &SkyMap::positionChanged, m_objBox, &InfoBoxWidget::slotPointChanged);
 
-    m_SkyMapDraw = new SkyMapQDraw(this);
+    m_SkyMapDraw = Options::useOpenGLSkyMap() ? static_cast<QWidget *>(new SkyMapGLDraw(this))
+                   : static_cast<QWidget *>(new SkyMapQDraw(this));
     m_SkyMapDraw->setMouseTracking(true);
 
     m_SkyMapDraw->setParent(this->viewport());
@@ -292,6 +291,38 @@ SkyMap::SkyMap()
 void SkyMap::slotToggleGeoBox(bool flag)
 {
     m_geoBox->setVisible(flag);
+}
+
+void SkyMap::slotUpdateRenderMode()
+{
+    if (!m_SkyMapDraw)
+        return;
+
+    const bool wantOpenGL = Options::useOpenGLSkyMap();
+    const bool isOpenGL = qobject_cast<SkyMapGLDraw *>(m_SkyMapDraw) != nullptr;
+
+    if (wantOpenGL == isOpenGL)
+        return;
+
+    // The backend can only be switched by recreating the drawing widget. The info boxes live
+    // inside it, so they move to the new widget before the old one goes away.
+    QWidget *oldDraw = m_SkyMapDraw;
+
+    m_SkyMapDraw = wantOpenGL ? static_cast<QWidget *>(new SkyMapGLDraw(this))
+                   : static_cast<QWidget *>(new SkyMapQDraw(this));
+    m_SkyMapDraw->setMouseTracking(true);
+    m_SkyMapDraw->setParent(viewport());
+    m_SkyMapDraw->resize(size());
+    m_SkyMapDraw->show();
+
+    if (m_iboxes)
+    {
+        m_iboxes->setParent(m_SkyMapDraw);
+        m_iboxes->show();
+    }
+
+    oldDraw->deleteLater();
+    update();
 }
 
 void SkyMap::slotToggleFocusBox(bool flag)
@@ -343,13 +374,7 @@ SkyMap::~SkyMap()
         Options::setFocusDec(focus()->dec().Degrees());
     }
 
-#ifdef HAVE_OPENGL
-    delete m_SkyMapGLDraw;
-    delete m_SkyMapQDraw;
-    m_SkyMapDraw = 0; // Just a formality
-#else
     delete m_SkyMapDraw;
-#endif
 
     delete pmenu;
 
