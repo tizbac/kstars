@@ -5,13 +5,22 @@
 */
 
 #include "fitsviewer/artificialflat.h"
+#include "fitsviewer/flat3dviewer.h"
 
 #include <fitsio.h>
 
+#include <QtGraphs/QSurface3DSeries>
+#include <QtGraphs/QSurfaceDataProxy>
+#include <QtGraphsWidgets/Q3DSurfaceWidgetItem>
 #include <QtTest>
 
+#include <QDir>
 #include <QFile>
+#include <QGuiApplication>
+#include <QImage>
 #include <QPointF>
+#include <QQuickWidget>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QVector>
 
@@ -26,6 +35,22 @@
  * star cones, and check the flat's shape, exclusion counts, normalization, colour handling,
  * fallbacks, FITS writer and preview.
  */
+
+namespace
+{
+/// Number of distinct colors in a sampled scan of the image; a rendered surface has many.
+int countDistinctColors(const QImage &image)
+{
+    QSet<QRgb> colors;
+    for (int y = 0; y < image.height(); y += 4)
+    {
+        for (int x = 0; x < image.width(); x += 4)
+            colors.insert(image.pixel(x, y));
+    }
+    return colors.size();
+}
+} // namespace
+
 class TestArtificialFlat : public QObject
 {
         Q_OBJECT
@@ -57,6 +82,9 @@ class TestArtificialFlat : public QObject
 
         /** @brief sampleSurface() downsamples evenly, keeps the edges and picks the channel */
         void testSurfaceSampling();
+
+        /** @brief The 3D viewer fills its surface from the flat and renders it */
+        void testFlat3DViewerShowsSurface();
 
         /** @brief The preview is a stretched 8-bit image of the right format and size */
         void testPreview();
@@ -332,7 +360,7 @@ void TestArtificialFlat::testSmallGrids()
         QCOMPARE(result.excludedCells, 0);
 
         QVector<float> quantized(static_cast<size_t>(w) * h);
-        for (size_t p = 0; p < quantized.size(); ++p)
+        for (qsizetype p = 0; p < quantized.size(); ++p)
             quantized[p] = static_cast<float>(buffer[static_cast<size_t>(p)]);
         const float medianQuantized = medianOf(quantized);
 
@@ -568,6 +596,65 @@ void TestArtificialFlat::testBadInput()
     QVERIFY(!failed.error.isEmpty());
 }
 
-QTEST_GUILESS_MAIN(TestArtificialFlat)
+
+void TestArtificialFlat::testFlat3DViewerShowsSurface()
+{
+    // A synthetic flat: a bump on a 1.0 pedestal.
+    ArtificialFlatResult result;
+    result.ok = true;
+    result.width = 64;
+    result.height = 64;
+    result.channels = { QVector<float>(64 * 64, 1.0f) };
+    for (int y = 16; y < 48; ++y)
+    {
+        for (int x = 16; x < 48; ++x)
+            result.channels[0][y * 64 + x] = 1.5f;
+    }
+
+    Flat3DViewer viewer;
+    viewer.setFlat(result);
+
+    // The graph item must own a series filled from the result, whatever the platform can render.
+    // (The series is reparented into the QML scene by addSeries(), so it is not a direct child
+    // of the dialog — go through the widget item's public seriesList().)
+    auto *graphItem = viewer.findChild<Q3DSurfaceWidgetItem *>();
+    QVERIFY(graphItem != nullptr);
+    const QList<QSurface3DSeries *> seriesList = graphItem->seriesList();
+    QVERIFY(!seriesList.isEmpty());
+    auto *proxy = qobject_cast<QSurfaceDataProxy *>(seriesList.first()->dataProxy());
+    QVERIFY(proxy != nullptr);
+    QVERIFY(proxy->rowCount() > 0);
+    QVERIFY(proxy->columnCount() > 0);
+
+    // Rendering needs a real GL platform; under the offscreen CI platform the QML scene never
+    // draws, so only the data assertions above are checked there.
+    if (QGuiApplication::platformName() == QLatin1String("offscreen"))
+        return;
+
+    viewer.show();
+    QVERIFY(viewer.isVisible());
+
+    // Pump the loop until the scene has drawn something non-uniform, or give up after 5 s.
+    // Grab the QQuickWidget only — the dialog chrome (combo, labels) alone would pass any
+    // distinct-colour count even with an empty surface.
+    auto *container = viewer.findChild<QQuickWidget *>();
+    QVERIFY(container != nullptr);
+    QImage shot;
+    for (int i = 0; i < 50; ++i)
+    {
+        shot = container->grab().toImage();
+        shot.save(QStringLiteral("flat3d-repro.png"));
+        if (countDistinctColors(shot) > 8)
+            break;
+        QTest::qWait(100);
+    }
+
+    QVERIFY2(countDistinctColors(shot) > 8,
+             qPrintable(QStringLiteral("the 3D surface rendered empty; shot saved to %1")
+                        .arg(QDir::currentPath() + "/flat3d-repro.png")));
+}
+
+
+QTEST_MAIN(TestArtificialFlat)
 
 #include "testartificialflat.moc"
