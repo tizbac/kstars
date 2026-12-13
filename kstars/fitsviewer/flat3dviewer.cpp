@@ -7,6 +7,8 @@
 #include "flat3dviewer.h"
 
 #include <QtGraphsWidgets/Q3DSurfaceWidgetItem>
+
+#include <algorithm>
 #include <QtGraphs/QSurface3DSeries>
 #include <QtGraphs/qsurfacedataproxy.h>
 
@@ -23,15 +25,21 @@ Flat3DViewer::Flat3DViewer(QWidget *parent) : QDialog(parent)
     setWindowTitle(i18nc("@title:window", "Artificial Flat 3D"));
     resize(800, 600);
 
+    // The widget item owns the QML surface item through a unique_ptr and deletes it in its
+    // destructor, while the QQuickWidget's engine must still be alive at that moment. Creating
+    // the graph item first (and the container second) makes the dialog destroy the graph before
+    // the container; the reverse order deletes the QML item after its engine is gone and crashes
+    // in ~Q3DSurfaceWidgetItem. Same ordering as AberrationInspector::initGraphic().
+    m_graph = new Q3DSurfaceWidgetItem(this);
     m_container = new QQuickWidget(this);
+    m_graph->setWidget(m_container);
     m_container->setMinimumSize(QSize(400, 300));
     m_container->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     m_container->setFocusPolicy(Qt::StrongFocus);
 
-    m_graph = new Q3DSurfaceWidgetItem(this);
-    m_graph->setWidget(m_container);
-
-    m_series = new QSurface3DSeries(this);
+    // Not parented to the dialog: the graph item takes the series into the QML scene, and a
+    // dialog-owned series would be deleted twice (once by the scene, once with the dialog).
+    m_series = new QSurface3DSeries();
     m_series->setShading(QSurface3DSeries::Shading::Smooth);
     m_graph->addSeries(m_series);
 
@@ -103,6 +111,28 @@ void Flat3DViewer::rebuild()
         data.append(row);
     }
     m_series->setDataArray(data);
+
+    // Set the axis ranges explicitly from the sampled data. The default axes are created before
+    // any data exists and their auto-range does not reliably follow setDataArray(), which left
+    // the surface drawn outside the axis box (looking like an empty plot).
+    float vmin = values.first().first();
+    float vmax = vmin;
+    for (const auto &row : values)
+    {
+        for (const float v : row)
+        {
+            vmin = std::min(vmin, v);
+            vmax = std::max(vmax, v);
+        }
+    }
+    if (vmax <= vmin)
+        vmax = vmin + 1.0f;
+    // Half-a-pixel padding on the pixel axes and a small value padding so the surface does not
+    // lie exactly coplanar with the axis box floor/walls, which z-fights to black.
+    const float pad = std::max(0.05f * (vmax - vmin), 1e-6f);
+    m_graph->axisX()->setRange(-0.5f, static_cast<float>(columns.size()) - 0.5f);
+    m_graph->axisZ()->setRange(-0.5f, static_cast<float>(rows.size()) - 0.5f);
+    m_graph->axisY()->setRange(vmin - pad, vmax + pad);
 
     m_infoLabel->setText(
         i18n("%1×%2 samples (downsampled from %3×%4 px) — drag to rotate, scroll to zoom.", columns.size(),
