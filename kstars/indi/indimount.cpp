@@ -42,10 +42,12 @@ bool isMovingTarget(const SkyObject *object)
 /// differentiating its apparent position over one minute at the current time.
 QPair<double, double> movingTargetTrackRates(const SkyObject *object)
 {
+    // Centered difference around the current time (t-30 s .. t+30 s): unlike a forward
+    // difference it has no half-step bias on a curved ephemeris.
     const KStarsDateTime now = KStarsData::Instance()->clock()->utc();
     const GeoLocation *geo = KStarsData::Instance()->geo();
-    const SkyPoint p1 = object->recomputeCoords(now, geo);
-    const SkyPoint p2 = object->recomputeCoords(now.addSecs(60.0), geo);
+    const SkyPoint p1 = object->recomputeCoords(now.addSecs(-30.0), geo);
+    const SkyPoint p2 = object->recomputeCoords(now.addSecs(30.0), geo);
     return ISD::TrackRate::ratesFromMotion(p1.ra().hour(), p1.dec().degree(), p2.ra().hour(), p2.dec().degree(),
                                            60.0);
 }
