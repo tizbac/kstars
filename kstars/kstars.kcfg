@@ -2143,6 +2143,11 @@
          <label>Restrict altitude limits to tracking mode only.</label>
          <default>false</default>
       </entry>
+      <entry name="SetTrackingRateForMovingTargets" type="Bool">
+         <label>Track moving targets at their apparent rate.</label>
+         <whatsthis>When slewing to a comet, asteroid or planet, set the mount tracking rate (custom rate mode, TELESCOPE_TRACK_RATE) to the object's apparent motion instead of the sidereal rate, if the mount supports custom tracking rates (e.g. OnStepX, 10 Micron).</whatsthis>
+         <default>false</default>
+      </entry>
       <entry name="ConfirmBelowHorizon" type="Bool">
          <label>Warn user before command mount to go to a target below horizon.</label>
          <default>true</default>

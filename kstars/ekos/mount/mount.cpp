@@ -125,6 +125,14 @@ Mount::Mount()
     });
 
     m_AltitudeLimitEnabled = enableAltitudeLimits->isChecked();
+
+    autoTrackingRate->setChecked(Options::setTrackingRateForMovingTargets());
+    connect(autoTrackingRate, &QCheckBox::toggled, this, [](bool toggled)
+    {
+        Options::setSetTrackingRateForMovingTargets(toggled);
+        Options::self()->save();
+    });
+
     connect(enableHaLimit, &QCheckBox::toggled, this, &Mount::enableHourAngleLimits);
 
     // meridian flip

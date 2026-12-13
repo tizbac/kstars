@@ -358,6 +358,16 @@
             </property>
            </widget>
           </item>
+          <item row="1" column="0" colspan="2">
+           <widget class="QCheckBox" name="autoTrackingRate">
+            <property name="toolTip">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;When slewing to a comet, asteroid or planet, set the mount tracking rate to the object's apparent motion (custom rate mode) instead of the sidereal rate, if the mount supports custom tracking rates (e.g. OnStepX, 10 Micron).&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            </property>
+            <property name="text">
+             <string>Auto tracking rate for moving targets</string>
+            </property>
+           </widget>
+          </item>
          </layout>
         </widget>
        </item>

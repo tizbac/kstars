@@ -13,6 +13,7 @@
 #include "skymap.h"
 #include "skymapcomposite.h"
 #include "ksnotification.h"
+#include "non_sidereal_rates.h"
 
 #include <KActionCollection>
 
@@ -26,6 +27,29 @@
 
 namespace ISD
 {
+
+namespace
+{
+/// True for solar-system targets whose apparent motion makes sidereal tracking drift.
+bool isMovingTarget(const SkyObject *object)
+{
+    // The Moon is deliberately excluded: it has its own TRACK_LUNAR mode above.
+    const int type = object->type();
+    return type == SkyObject::COMET || type == SkyObject::ASTEROID || type == SkyObject::PLANET;
+}
+
+/// Absolute (RA, Dec) tracking rates in arcseconds per second for object, obtained by
+/// differentiating its apparent position over one minute at the current time.
+QPair<double, double> movingTargetTrackRates(const SkyObject *object)
+{
+    const KStarsDateTime now = KStarsData::Instance()->clock()->utc();
+    const GeoLocation *geo = KStarsData::Instance()->geo();
+    const SkyPoint p1 = object->recomputeCoords(now, geo);
+    const SkyPoint p2 = object->recomputeCoords(now.addSecs(60.0), geo);
+    return ISD::TrackRate::ratesFromMotion(p1.ra().hour(), p1.dec().degree(), p2.ra().hour(), p2.dec().degree(),
+                                           60.0);
+}
+} // namespace
 
 const QList<KLocalizedString> Mount::mountStates = { ki18n("Idle"),  ki18n("Moving"), ki18n("Slewing"),
     ki18n("Tracking"), ki18n("Parking"), ki18n("Parked"),
@@ -837,10 +861,23 @@ bool Mount::sendCoords(SkyPoint * ScopeTarget)
                         if (currentTrackMode != TRACK_SOLAR && TrackMap.contains(TRACK_SOLAR))
                             setTrackMode(TrackMap.value(TRACK_SOLAR));
                     }
-                    // If Last track mode was either set to SOLAR or LUNAR but now we are slewing to a different object
-                    // then we automatically fallback to sidereal. If the current track mode is CUSTOM or something else, nothing
-                    // changes.
-                    else if (currentTrackMode == TRACK_SOLAR || currentTrackMode == TRACK_LUNAR)
+                    // Moving solar-system targets (comets, asteroids, planets): when enabled and the
+                    // mount supports custom rates, track at the object's apparent rate instead of
+                    // sidereal, so e.g. a comet does not drift out of the field.
+                    else if (isMovingTarget(currentObject) && Options::setTrackingRateForMovingTargets() &&
+                             m_hasCustomTrackRate && TrackMap.contains(TRACK_CUSTOM))
+                    {
+                        const QPair<double, double> rates = movingTargetTrackRates(currentObject);
+                        // Write the rates before switching mode: the OnStep driver reads the
+                        // TELESCOPE_TRACK_RATE values when it enters TRACK_CUSTOM.
+                        setCustomTrackRate(rates.first, rates.second);
+                        if (currentTrackMode != TRACK_CUSTOM)
+                            setTrackMode(TrackMap.value(TRACK_CUSTOM));
+                    }
+                    // If Last track mode was either set to SOLAR, LUNAR or CUSTOM but now we are
+                    // slewing to a sidereal object then we automatically fallback to sidereal.
+                    else if (currentTrackMode == TRACK_SOLAR || currentTrackMode == TRACK_LUNAR ||
+                             currentTrackMode == TRACK_CUSTOM)
                         setTrackMode(TRACK_SIDEREAL);
 
                 }

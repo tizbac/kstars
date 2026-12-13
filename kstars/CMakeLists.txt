@@ -89,6 +89,7 @@ if (INDI_FOUND)
         indi/indicommon.cpp
         indi/indiguider.cpp
         indi/indimount.cpp
+        indi/non_sidereal_rates.cpp
         indi/indiparkstate.cpp
         indi/indicamera.cpp
         indi/indicamerachip.cpp
