@@ -15,6 +15,17 @@ OpsView::OpsView(QWidget *parent) : QFrame(parent), Ui::OpsView()
 
     openGLSkyMapCB->setChecked(Options::useOpenGLSkyMap());
     connect(openGLSkyMapCB, &QCheckBox::toggled, this, &OpsView::slotToggleOpenGLSkyMap);
+
+    keepStarsWhileMovingCB->setChecked(Options::keepStarsWhileMoving());
+    connect(keepStarsWhileMovingCB, &QCheckBox::toggled, this, &OpsView::slotToggleKeepStarsWhileMoving);
+}
+
+void OpsView::slotToggleKeepStarsWhileMoving(bool enabled)
+{
+    Options::setKeepStarsWhileMoving(enabled);
+    Options::self()->save();
+    if (SkyMap::Instance())
+        SkyMap::Instance()->forceUpdate();
 }
 
 void OpsView::slotToggleOpenGLSkyMap(bool enabled)

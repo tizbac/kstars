@@ -264,10 +264,11 @@ void StarComponent::draw(SkyPainter *skyp)
     UpdateID updateID     = data->updateID();
 
     bool checkSlewing = (map->isSlewing() && Options::hideOnSlew());
-    m_hideLabels      = checkSlewing || !(Options::showStarMagnitudes() || Options::showStarNames());
+    const bool keepStars = Options::keepStarsWhileMoving();
+    m_hideLabels      = (checkSlewing && !keepStars) || !(Options::showStarMagnitudes() || Options::showStarNames());
 
     //shortcuts to inform whether to draw different objects
-    bool hideFaintStars = checkSlewing && Options::hideStars();
+    bool hideFaintStars = checkSlewing && Options::hideStars() && !keepStars;
     double hideStarsMag = Options::magLimitHideStar();
     reindex(data->updateNum());
 

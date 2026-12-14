@@ -26,4 +26,5 @@ class OpsView : public QFrame, public Ui::OpsView
 
     private Q_SLOTS:
         void slotToggleOpenGLSkyMap(bool enabled);
+        void slotToggleKeepStarsWhileMoving(bool enabled);
 };

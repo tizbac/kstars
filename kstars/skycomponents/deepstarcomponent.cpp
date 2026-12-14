@@ -261,7 +261,7 @@ void DeepStarComponent::draw(SkyPainter *skyp)
     bool checkSlewing = (map->isSlewing() && Options::hideOnSlew());
 
     //shortcuts to inform whether to draw different objects
-    bool hideFaintStars(checkSlewing && Options::hideStars());
+    bool hideFaintStars(checkSlewing && Options::hideStars() && !Options::keepStarsWhileMoving());
     double hideStarsMag = Options::magLimitHideStar();
 
     //adjust maglimit for ZoomLevel

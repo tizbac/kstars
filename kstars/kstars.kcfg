@@ -471,6 +471,11 @@
          <whatsthis>Toggle whether faint stars are hidden while the display is in motion.</whatsthis>
          <default>true</default>
       </entry>
+      <entry name="KeepStarsWhileMoving" type="Bool">
+         <label>Keep stars visible while moving the view?</label>
+         <whatsthis>Do not hide faint stars or star labels while the sky map is dragged or rotated. Off by default: while the view is moving, faint stars are hidden when "Hide objects while moving" is enabled.</whatsthis>
+         <default>false</default>
+      </entry>
       <entry name="HideLabels" type="Bool">
          <label>Hide object name labels while moving?</label>
          <whatsthis>Toggle whether name labels are hidden while the display is in motion.</whatsthis>

@@ -25,6 +25,16 @@
     </widget>
    </item>
    <item>
+    <widget class="QCheckBox" name="keepStarsWhileMovingCB">
+     <property name="toolTip">
+      <string>Do not hide faint stars or star labels while the sky map is dragged or rotated.</string>
+     </property>
+     <property name="text">
+      <string>Keep stars visible while moving the view?</string>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="QLabel" name="infoLabel">
      <property name="wordWrap">
       <bool>true</bool>

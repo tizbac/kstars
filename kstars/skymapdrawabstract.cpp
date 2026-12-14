@@ -408,7 +408,8 @@ void SkyMapDrawAbstract::drawObjectLabels(QList<SkyObject *> &labelObjects)
 {
     bool checkSlewing =
         (m_SkyMap->slewing || (m_SkyMap->clockSlewing && m_KStarsData->clock()->isActive())) && Options::hideOnSlew();
-    if (checkSlewing && Options::hideLabels())
+    const bool keepStars = Options::keepStarsWhileMoving();
+    if (checkSlewing && Options::hideLabels() && !keepStars)
         return;
 
     SkyLabeler *skyLabeler = SkyLabeler::Instance();
@@ -421,7 +422,7 @@ void SkyMapDrawAbstract::drawObjectLabels(QList<SkyObject *> &labelObjects)
     bool drawAsteroids = drawPlanets && Options::showAsteroids();
     bool drawOther      = Options::showDeepSky() && Options::showOther() && !(checkSlewing && Options::hideOther());
     bool drawStars      = Options::showStars();
-    bool hideFaintStars = checkSlewing && Options::hideStars();
+    bool hideFaintStars = checkSlewing && Options::hideStars() && !keepStars;
 
     //Attach a label to the centered object
     if (m_SkyMap->focusObject() != nullptr && Options::useAutoLabel())
@@ -433,6 +434,12 @@ void SkyMapDrawAbstract::drawObjectLabels(QList<SkyObject *> &labelObjects)
 
     for (auto obj : labelObjects)
     {
+        // With "keep stars while moving", only star labels survive the hide-labels-on-slew rule.
+        if (checkSlewing && Options::hideLabels() && keepStars &&
+                obj->type() != SkyObject::STAR && obj->type() != SkyObject::CATALOG_STAR &&
+                obj->type() != SkyObject::MULT_STAR)
+            continue;
+
         //Only draw an attached label if the object is being drawn to the map
         //reproducing logic from other draw funcs here...not an optimal solution
         if (obj->type() == SkyObject::STAR || obj->type() == SkyObject::CATALOG_STAR ||
