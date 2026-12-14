@@ -347,6 +347,8 @@ void StarComponent::draw(SkyPainter *skyp)
                         break;
                     if (star->updateID != updateID)
                         star->JITupdate();
+                    if (!proj->checkVisibility(star))
+                        continue;
                     bool visible = false;
                     const QPointF p = proj->toScreen(star, true, &visible);
                     if (visible)

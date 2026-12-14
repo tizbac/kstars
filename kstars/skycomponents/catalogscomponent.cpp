@@ -184,6 +184,8 @@ void CatalogsComponent::draw(SkyPainter *skyp)
         for (CatalogObject *object : objects)
         {
             object->JITupdate();
+            if (!proj.checkVisibility(object))
+                continue;
             bool visible = false;
             const QPointF pos = proj.toScreen(object, true, &visible);
             if (visible && proj.onScreen(pos))
