@@ -769,6 +769,7 @@ ki18n_wrap_ui(libkstarswidgets_ui_SRCS
 
 set(kstars_options_SRCS
     options/opsadvanced.cpp
+    options/opsview.cpp
     options/opscatalog.cpp
     options/opscolors.cpp
     options/opsguides.cpp
@@ -782,6 +783,7 @@ set(kstars_options_SRCS
 
 set(kstars_optionsui_SRCS
     options/opsadvanced.ui
+    options/opsview.ui
     options/opscatalog.ui
     options/opscolors.ui
     options/opsguides.ui

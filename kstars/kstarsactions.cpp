@@ -29,6 +29,7 @@
 #include "oal/observeradd.h"
 #include "options/opsadvanced.h"
 #include "options/opscatalog.h"
+#include "options/opsview.h"
 #include "options/opscolors.h"
 #include "options/opsguides.h"
 #include "options/opsterrain.h"
@@ -1257,6 +1258,10 @@ KConfigDialog *KStars::prepareOps()
     opsxplanet = new OpsXplanet(this);
     page       = dialog->addPage(opsxplanet, i18n("Xplanet"), "kstars_xplanet");
     page->setIcon(QIcon::fromTheme("kstars_xplanet"));
+
+    opsview = new OpsView();
+    page    = dialog->addPage(opsview, i18n("View"), "preferences-desktop-display");
+    page->setIcon(QIcon::fromTheme("preferences-desktop-display"));
 
     page = dialog->addPage(opadvanced, i18n("Advanced"), "kstars_advanced");
     page->setIcon(QIcon::fromTheme("kstars_advanced"));

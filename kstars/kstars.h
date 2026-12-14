@@ -66,6 +66,7 @@ class OpsImageOverlay;
 class OpsDeveloper;
 class OpsColors;
 class OpsAdvanced;
+class OpsView;
 class OpsINDI;
 class OpsEkos;
 class OpsFITS;
@@ -1114,6 +1115,7 @@ class KStars : public KXmlGuiWindow
         OpsSupernovae *opssupernovae { nullptr };
         OpsColors *opcolors { nullptr };
         OpsAdvanced *opadvanced { nullptr };
+        OpsView *opsview { nullptr };
         OpsINDI *opsindi { nullptr };
         OpsEkos *opsekos { nullptr };
         OpsFITS *opsfits { nullptr };

@@ -383,7 +383,7 @@
       </entry>
       <entry name="UseOpenGLSkyMap" type="Bool">
          <label>Render the sky map with OpenGL?</label>
-         <whatsthis>Draws stars, catalog objects, lines and planets with an OpenGL core-profile renderer instead of the QPainter backend. Experimental: terrain, image overlays and eclipse shadows are not drawn in OpenGL mode yet. Takes effect when the settings are applied or when KStars restarts.</whatsthis>
+         <whatsthis>Draws stars, catalog objects, lines and planets with an OpenGL core-profile renderer instead of the QPainter backend. Experimental: terrain, image overlays and eclipse shadows are not drawn in OpenGL mode yet. Toggle it in Settings -> Configure KStars -> View; the change takes effect immediately.</whatsthis>
          <default>false</default>
       </entry>
       <entry name="DefaultCursor" type="UInt">
