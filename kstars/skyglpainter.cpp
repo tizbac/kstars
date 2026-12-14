@@ -354,8 +354,23 @@ QVector<QPointF> rotatedCorners(const QPointF &center, float sizeX, float sizeY,
 QVector<QVector<QPointF>> triangulatePolygon(const QVector<QPointF> &polygon)
 {
     QVector<QVector<QPointF>> triangles;
-    const int count = polygon.size();
 
+    // Ground polygons built by Projector::groundPoly() repeat the vertices where the horizon
+    // arc meets the closing circumference arc; drop consecutive duplicates (also across the
+    // closing edge) so the ear test does not stall on zero-length edges.
+    QVector<QPointF> points;
+    points.reserve(polygon.size());
+    for (const QPointF &point : polygon)
+    {
+        if (points.isEmpty() ||
+                std::hypot(point.x() - points.last().x(), point.y() - points.last().y()) > 1e-4)
+            points.append(point);
+    }
+    while (points.size() > 1 &&
+           std::hypot(points.first().x() - points.last().x(), points.first().y() - points.last().y()) <= 1e-4)
+        points.removeLast();
+
+    const int count = points.size();
     if (count < 3)
         return triangles;
 
@@ -363,17 +378,21 @@ QVector<QVector<QPointF>> triangulatePolygon(const QVector<QPointF> &polygon)
     double area2 = 0.0;
     for (int i = 0; i < count; ++i)
     {
-        const QPointF &a = polygon[i];
-        const QPointF &b = polygon[(i + 1) % count];
+        const QPointF &a = points[i];
+        const QPointF &b = points[(i + 1) % count];
         area2 += a.x() * b.y() - b.x() * a.y();
     }
     const double orientation = area2 >= 0.0 ? 1.0 : -1.0;
 
-    auto cross = [&](const QPointF &o, const QPointF &a, const QPointF &b) {
+    auto cross = [](const QPointF &o, const QPointF &a, const QPointF &b)
+    {
         return (a.x() - o.x()) * (b.y() - o.y()) - (a.y() - o.y()) * (b.x() - o.x());
     };
 
-    auto pointInTriangle = [&](const QPointF &p, const QPointF &a, const QPointF &b, const QPointF &c) {
+    // A vertex on the boundary of the candidate ear (including its closing diagonal) still
+    // blocks the cut: otherwise the remaining polygon can become self-touching.
+    auto pointInside = [&](const QPointF &p, const QPointF &a, const QPointF &b, const QPointF &c)
+    {
         const double d1 = cross(a, b, p);
         const double d2 = cross(b, c, p);
         const double d3 = cross(c, a, p);
@@ -382,12 +401,11 @@ QVector<QVector<QPointF>> triangulatePolygon(const QVector<QPointF> &polygon)
         return !(hasNegative && hasPositive);
     };
 
-    // Ear clipping over an index list; a guard keeps degenerate input from looping forever.
     QVector<int> indices(count);
     std::iota(indices.begin(), indices.end(), 0);
     int guard = 0;
 
-    while (indices.size() > 3 && guard++ < count * count)
+    while (indices.size() > 3 && guard++ < count * count * 2)
     {
         bool earFound = false;
 
@@ -397,12 +415,12 @@ QVector<QVector<QPointF>> triangulatePolygon(const QVector<QPointF> &polygon)
             const int currentIndex = indices[i];
             const int nextIndex = indices[(i + 1) % indices.size()];
 
-            const QPointF &a = polygon[prevIndex];
-            const QPointF &b = polygon[currentIndex];
-            const QPointF &c = polygon[nextIndex];
+            const QPointF &a = points[prevIndex];
+            const QPointF &b = points[currentIndex];
+            const QPointF &c = points[nextIndex];
 
             // Convex corners only (collinear vertices are skipped as degenerate ears).
-            if (cross(a, b, c) * orientation <= 0.0)
+            if (cross(a, b, c) * orientation <= 1e-9)
                 continue;
 
             bool containsVertex = false;
@@ -411,7 +429,7 @@ QVector<QVector<QPointF>> triangulatePolygon(const QVector<QPointF> &polygon)
                 if (j == prevIndex || j == currentIndex || j == nextIndex)
                     continue;
 
-                if (pointInTriangle(polygon[j], a, b, c))
+                if (pointInside(points[j], a, b, c))
                 {
                     containsVertex = true;
                     break;
@@ -428,11 +446,36 @@ QVector<QVector<QPointF>> triangulatePolygon(const QVector<QPointF> &polygon)
         }
 
         if (!earFound)
-            break;
+        {
+            // Numerically degenerate remainder that no ear test accepts: cut the sharpest
+            // convex corner anyway so the polygon is still covered instead of leaving a hole.
+            int best = -1;
+            double bestCross = 0.0;
+            for (int i = 0; i < indices.size(); ++i)
+            {
+                const QPointF &a = points[indices[(i + indices.size() - 1) % indices.size()]];
+                const QPointF &b = points[indices[i]];
+                const QPointF &c = points[indices[(i + 1) % indices.size()]];
+                const double corner = cross(a, b, c) * orientation;
+                if (corner > bestCross)
+                {
+                    bestCross = corner;
+                    best = i;
+                }
+            }
+            if (best < 0)
+                break;
+
+            const int prevIndex = indices[(best + indices.size() - 1) % indices.size()];
+            const int currentIndex = indices[best];
+            const int nextIndex = indices[(best + 1) % indices.size()];
+            triangles << QVector<QPointF> { points[prevIndex], points[currentIndex], points[nextIndex] };
+            indices.removeAt(best);
+        }
     }
 
     if (indices.size() == 3)
-        triangles << QVector<QPointF> { polygon[indices[0]], polygon[indices[1]], polygon[indices[2]] };
+        triangles << QVector<QPointF> { points[indices[0]], points[indices[1]], points[indices[2]] };
 
     return triangles;
 }
