@@ -327,6 +327,47 @@ void DeepStarComponent::draw(SkyPainter *skyp)
         region.reset();
     }
 
+    if (skyp->usesTiledPoints())
+    {
+        // GPU path: one cached GPU buffer per visible trixel; the vertex shader projects the
+        // stars, so no per-star JITupdate or projection happens here.
+        const quint64 epochBucket = quint64(data->updateNum()->getJD() / 0.00069444);
+        while (region.hasNext())
+        {
+            const Trixel currentRegion = region.next();
+
+            if (currentRegion >= m_starBlockList.size())
+                continue;
+
+            if (!staticStars)
+                m_starBlockList.at(currentRegion)->fillToMag(maglim);
+
+            const std::shared_ptr<StarBlockList> blockList = m_starBlockList.at(currentRegion);
+            const int blockCount = blockList->getBlockCount();
+            if (blockCount == 0)
+                continue;
+
+            const quint64 revision = epochBucket ^ (quint64(blockCount) << 32) ^
+                                     (quint64(quint32(blockList->getStarCount())) << 40);
+            const quint64 key = skyTileKey(quintptr(this), currentRegion);
+            skyp->drawPointTile(key, revision, maglim, [blockList](SkyTilePointSink & sink)
+            {
+                for (int i = 0; i < blockList->getBlockCount(); ++i)
+                {
+                    const std::shared_ptr<StarBlock> block = blockList->block(i);
+                    for (int j = 0; j < block->getStarCount(); ++j)
+                    {
+                        StarObject *star = block->star(j);
+                        star->JITupdate();
+                        sink.addStar(star->ra().radians(), star->dec().radians(), star->mag(), star->spchar());
+                    }
+                }
+            });
+        }
+        m_skyMesh->inDraw(false);
+        return;
+    }
+
     while (region.hasNext())
     {
         ++nTrixels;

@@ -36,6 +36,7 @@
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
 #include <QOpenGLShaderProgram>
+#include <QGenericMatrix>
 #include <QOpenGLWidget>
 #include <QPainter>
 #include <QImage>
@@ -95,6 +96,200 @@ out vec4 fc;
 void main()
 {
     fc = v_color;
+}
+)";
+
+// GPU-projected point tiles. One instance is one star or deep-sky object; the six vertices
+// of the instance are the two triangles of its screen-aligned quad (corner selected by
+// gl_VertexID). Everything from catalogue coordinates to the quad is computed here, so the
+// CPU submits a tile of vertices once and the cached buffer is reused across frames.
+const char *TILE_VERTEX_SRC = R"(
+in vec2 a_pos;        // current-epoch RA/Dec in radians
+in vec2 a_magSize;    // x = magnitude, y = angular radius in radians (< 0 for stars)
+in vec4 a_color;
+in float a_category;
+
+uniform vec2 u_resolution;
+uniform float u_zoom;
+uniform float u_sizeMagLim;
+uniform float u_magLim;
+uniform float u_rotCos;
+uniform float u_rotSin;
+uniform float u_mirror;
+uniform int u_projType;      // 0 Lambert, 1 AzimuthalEquidistant, 2 Orthographic,
+                             // 3 Equirectangular, 4 Stereographic, 5 Gnomonic
+uniform float u_cosMaxField;
+uniform int u_altaz;
+uniform int u_refract;
+uniform int u_fillGround;
+uniform float u_centerA;     // focus RA (equatorial) or azimuth (alt-az), radians
+uniform float u_sinY0;
+uniform float u_cosY0;
+uniform float u_y0;          // focus Dec or refracted focus altitude, radians
+uniform float u_altCrit;     // SkyPoint::altCrit, degrees
+uniform mat3 u_equToHoriz;   // equatorial of date -> horizontal
+
+out vec2 v_uv;
+out vec4 v_color;
+out float v_category;
+
+const float PI = 3.141592653589793;
+const float TWO_PI = 6.283185307179586;
+
+float refractCorr(float altDeg)
+{
+    return 1.02 / tan(radians(altDeg + 10.3 / (altDeg + 5.11))) / 60.0;
+}
+
+float refractAlt(float altDeg)
+{
+    if (altDeg > u_altCrit)
+        return altDeg + refractCorr(altDeg);
+    return altDeg + refractCorr(u_altCrit) * (altDeg + 90.0) / (u_altCrit + 90.0);
+}
+
+float starWidth(float mag)
+{
+    float lgz = log(u_zoom) / log(10.0);
+    float lgmin = log(250.0) / log(10.0);
+    float m = (isnan(mag) || mag > 50.0) ? 50.0 : mag;
+    float sizeFactor = 10.0 + (lgz - lgmin);
+    float size = (sizeFactor * (u_sizeMagLim - m) / u_sizeMagLim) + 1.0;
+    return clamp(size, 1.0, 10.0);
+}
+
+float wrapPi(float a)
+{
+    return mod(a + PI, TWO_PI) - PI;
+}
+
+void main()
+{
+    float ra = a_pos.x;
+    float dec = a_pos.y;
+    float mag = a_magSize.x;
+    float sizeRad = a_magSize.y;
+
+    vec3 pEq = vec3(cos(dec) * cos(ra), cos(dec) * sin(ra), sin(dec));
+    vec3 pH = u_equToHoriz * pEq;
+    float alt = asin(clamp(pH.z, -1.0, 1.0));
+    float altDeg = degrees(alt);
+
+    float dX, Y;
+    if (u_altaz != 0)
+    {
+        float az = atan(pH.y, pH.x);
+        if (az < 0.0)
+            az += TWO_PI;
+        if (u_refract != 0)
+            Y = radians(refractAlt(altDeg));
+        else
+            Y = alt;
+        dX = wrapPi(u_centerA - az);
+    }
+    else
+    {
+        Y = dec;
+        dX = wrapPi(ra - u_centerA);
+    }
+
+    bool visible = true;
+    if (u_fillGround != 0 && altDeg <= u_altCrit)
+        visible = false;
+    if (sizeRad < 0.0 && mag > u_magLim)
+        visible = false;
+
+    float sinY = sin(Y);
+    float cosY = cos(Y);
+    float sinDX = sin(dX);
+    float cosDX = cos(dX);
+    float c = u_sinY0 * sinY + u_cosY0 * cosY * cosDX;
+
+    if (u_projType != 3 && c <= u_cosMaxField)
+        visible = false;
+
+    float px, py;
+    if (u_projType == 3)
+    {
+        px = dX;
+        py = Y - u_y0;
+    }
+    else
+    {
+        float k;
+        if (u_projType == 0)
+            k = sqrt(2.0 / max(1.0 + c, 1e-6));
+        else if (u_projType == 1)
+        {
+            float crad = acos(clamp(c, -1.0, 1.0));
+            k = (crad != 0.0) ? crad / sin(crad) : 1.0;
+        }
+        else if (u_projType == 2)
+            k = 1.0;
+        else if (u_projType == 4)
+            k = 2.0 / max(1.0 + c, 1e-6);
+        else
+            k = 1.0 / max(c, 1e-6);
+        px = k * cosY * sinDX;
+        py = k * (u_cosY0 * sinY - u_sinY0 * cosY * cosDX);
+    }
+
+    float sx = u_resolution.x * 0.5 - u_zoom * (px * u_mirror * u_rotCos - py * u_rotSin);
+    float sy = u_resolution.y * 0.5 - u_zoom * (px * u_mirror * u_rotSin + py * u_rotCos);
+
+    float sizePx;
+    if (sizeRad < 0.0)
+        sizePx = starWidth(mag);
+    else
+    {
+        sizePx = sizeRad * u_zoom;
+        if (sizePx < 1.5)
+            sizePx = max(sizePx, starWidth(mag));
+    }
+
+    float cornerX = (gl_VertexID == 1 || gl_VertexID == 4 || gl_VertexID == 5) ? 1.0 : 0.0;
+    float cornerY = (gl_VertexID == 2 || gl_VertexID == 3 || gl_VertexID == 5) ? 1.0 : 0.0;
+    vec2 pos = vec2(sx + (cornerX - 0.5) * sizePx, sy + (cornerY - 0.5) * sizePx);
+    vec2 clip = pos / u_resolution * 2.0 - 1.0;
+    clip.y = -clip.y;
+
+    gl_Position = visible ? vec4(clip, 0.0, 1.0) : vec4(2.0, 2.0, 0.0, 1.0);
+    v_uv = vec2(cornerX, cornerY);
+    v_color = a_color;
+    v_category = a_category;
+}
+)";
+
+const char *TILE_FRAGMENT_SRC = R"(
+in vec2 v_uv;
+in vec4 v_color;
+in float v_category;
+uniform sampler2D u_tex0;
+uniform sampler2D u_tex1;
+uniform sampler2D u_tex2;
+uniform sampler2D u_tex3;
+uniform sampler2D u_tex4;
+uniform sampler2D u_tex5;
+uniform sampler2D u_tex6;
+out vec4 fc;
+void main()
+{
+    vec4 t;
+    if (v_category < 0.5)
+        t = texture(u_tex0, v_uv);
+    else if (v_category < 1.5)
+        t = texture(u_tex1, v_uv);
+    else if (v_category < 2.5)
+        t = texture(u_tex2, v_uv);
+    else if (v_category < 3.5)
+        t = texture(u_tex3, v_uv);
+    else if (v_category < 4.5)
+        t = texture(u_tex4, v_uv);
+    else if (v_category < 5.5)
+        t = texture(u_tex5, v_uv);
+    else
+        t = texture(u_tex6, v_uv);
+    fc = t * v_color;
 }
 )";
 
@@ -255,6 +450,7 @@ SkyGLPainter::~SkyGLPainter()
     // The textures belong to the GL context; only release them while it is still current.
     if (m_gl && QOpenGLContext::currentContext() == m_context)
     {
+        clearTileCache();
         for (quint32 texture : std::as_const(m_namedTextures))
             m_gl->glDeleteTextures(1, &texture);
         for (quint32 texture : std::as_const(m_imageTextures))
@@ -283,12 +479,16 @@ bool SkyGLPainter::initialize()
         m_imageTextures.clear();
         m_hipsTexture = 0;
         m_hipsTextureVersion = -1;
+        m_tiles.clear();
+        m_frameTiles.clear();
+        m_tileReady = false;
     }
 
     m_gl = context->functions();
     m_context = context;
 
     m_ready = compilePrograms();
+    initTilePass();
 
     if (m_ready)
     {
@@ -330,7 +530,55 @@ bool SkyGLPainter::compilePrograms()
             || !m_solidProgram.link())
         return false;
 
+    if (!m_tileProgram.create())
+        return false;
+
+    m_tileProgram.bindAttributeLocation("a_pos", 0);
+    m_tileProgram.bindAttributeLocation("a_magSize", 1);
+    m_tileProgram.bindAttributeLocation("a_color", 2);
+    m_tileProgram.bindAttributeLocation("a_category", 3);
+
+    if (!compileShader(m_tileProgram, QOpenGLShader::Vertex, QString::fromLatin1(TILE_VERTEX_SRC))
+            || !compileShader(m_tileProgram, QOpenGLShader::Fragment, QString::fromLatin1(TILE_FRAGMENT_SRC))
+            || !m_tileProgram.link())
+        return false;
+
     return true;
+}
+
+bool SkyGLPainter::initTilePass()
+{
+    m_tileReady = false;
+    QOpenGLContext *context = QOpenGLContext::currentContext();
+    if (!context || !m_ready)
+        return false;
+
+    // Instanced drawing is not part of the common QOpenGLFunctions subset; resolve the two
+    // entry points directly (present on every desktop GL >= 3.3 and on OpenGL ES 3.0).
+    m_drawArraysInstanced = reinterpret_cast<decltype(m_drawArraysInstanced)>(
+                                context->getProcAddress("glDrawArraysInstanced"));
+    if (!m_drawArraysInstanced)
+        m_drawArraysInstanced = reinterpret_cast<decltype(m_drawArraysInstanced)>(
+                                    context->getProcAddress("glDrawArraysInstancedARB"));
+    m_vertexAttribDivisor = reinterpret_cast<decltype(m_vertexAttribDivisor)>(
+                                context->getProcAddress("glVertexAttribDivisor"));
+    if (!m_vertexAttribDivisor)
+        m_vertexAttribDivisor = reinterpret_cast<decltype(m_vertexAttribDivisor)>(
+                                    context->getProcAddress("glVertexAttribDivisorARB"));
+
+    m_tileReady = m_tileProgram.programId() != 0 && m_drawArraysInstanced && m_vertexAttribDivisor;
+    return m_tileReady;
+}
+
+void SkyGLPainter::clearTileCache()
+{
+    for (auto &entry : m_tiles)
+    {
+        if (entry.buffer.isCreated())
+            entry.buffer.destroy();
+    }
+    m_tiles.clear();
+    m_frameTiles.clear();
 }
 
 quint32 SkyGLPainter::uploadTexture(const QImage &image)
@@ -435,6 +683,7 @@ void SkyGLPainter::begin()
     m_lineBatchWidth = -1.0f;
     m_fills.clear();
     m_topSprites.clear();
+    m_frameTiles.clear();
 }
 
 void SkyGLPainter::end()
@@ -442,9 +691,11 @@ void SkyGLPainter::end()
     if (!m_ready)
         return;
 
-    // Bottom to top: fills (ground), lines, stars, then the sprites that must stay on top.
+    // Bottom to top: fills (ground), lines, tiled points, loose points, then the sprites that
+    // must stay on top.
     flushFills();
     flushLines();
+    flushTiles();
     flushPoints();
     flushSprites(m_topSprites);
 
@@ -452,6 +703,7 @@ void SkyGLPainter::end()
     m_gl->glDisableVertexAttribArray(0);
     m_gl->glDisableVertexAttribArray(1);
     m_gl->glDisableVertexAttribArray(2);
+    m_gl->glDisableVertexAttribArray(3);
 }
 
 void SkyGLPainter::drawSkyBackground()
@@ -695,6 +947,220 @@ void SkyGLPainter::flushPoints()
     }
 
     m_texturedProgram.release();
+}
+
+class SkyGLPainter::TileSink : public SkyTilePointSink
+{
+    public:
+        TileSink(SkyGLPainter *painter, QVector<TileVertex> &vertices)
+            : m_painter(painter), m_vertices(vertices)
+        {
+        }
+
+        void addStar(double raRad, double decRad, float mag, char spectralType) override
+        {
+            const QColor color = m_painter->colorForSpectralType(spectralType);
+            TileVertex v {};
+            v.ra       = float(raRad);
+            v.dec      = float(decRad);
+            v.mag      = mag;
+            v.sizeRad  = -1.0f;
+            v.r        = quint8(color.red());
+            v.g        = quint8(color.green());
+            v.b        = quint8(color.blue());
+            v.a        = quint8(color.alpha());
+            v.category = quint8(CAT_STAR);
+            m_vertices.append(v);
+        }
+
+        void addObject(double raRad, double decRad, float mag, float sizeRad, int objectType) override
+        {
+            TileVertex v {};
+            v.ra       = float(raRad);
+            v.dec      = float(decRad);
+            v.mag      = mag;
+            v.sizeRad  = sizeRad;
+            // drawCatalogObject() tints catalog symbols white.
+            v.r        = 255;
+            v.g        = 255;
+            v.b        = 255;
+            v.a        = 255;
+            v.category = quint8(categoryForType(static_cast<SkyObject::TYPE>(objectType)));
+            m_vertices.append(v);
+        }
+
+    private:
+        SkyGLPainter *m_painter;
+        QVector<TileVertex> &m_vertices;
+};
+
+bool SkyGLPainter::usesTiledPoints() const
+{
+    return m_ready && m_tileReady;
+}
+
+void SkyGLPainter::drawPointTile(quint64 key, quint64 revision, float magLimit, const SkyTileFill &fill)
+{
+    if (!usesTiledPoints())
+        return;
+
+    const auto cached = m_tiles.find(key);
+    if (cached != m_tiles.end() && cached->revision == revision)
+    {
+        if (cached->count > 0)
+            m_frameTiles.append(FrameTile { key, magLimit });
+        return;
+    }
+
+    m_tileScratch.clear();
+    TileSink sink(this, m_tileScratch);
+    fill(sink);
+
+    TileEntry &entry = m_tiles[key];
+    entry.revision   = revision;
+    entry.count      = m_tileScratch.size();
+
+    if (!entry.buffer.isCreated())
+    {
+        entry.buffer.setUsagePattern(QOpenGLBuffer::StaticDraw);
+        entry.buffer.create();
+    }
+    if (entry.count > 0)
+    {
+        entry.buffer.bind();
+        entry.buffer.allocate(m_tileScratch.constData(), int(m_tileScratch.size() * sizeof(TileVertex)));
+        entry.buffer.release();
+        m_frameTiles.append(FrameTile { key, magLimit });
+    }
+}
+
+void SkyGLPainter::flushTiles()
+{
+    if (!m_ready || !m_tileReady || m_frameTiles.isEmpty())
+        return;
+
+    const ViewParams vp = m_proj->viewParams();
+    KStarsData *data    = KStarsData::Instance();
+    const QSize logical = m_widget->size();
+
+    // Projection parameters, mirroring Projector::setViewParams() / toScreenVec().
+    double focusY0;   // focus declination or refracted focus altitude, radians
+    double centerA;   // focus right ascension or azimuth, radians
+    if (vp.useAltAz)
+    {
+        focusY0 = SkyPoint::refract(vp.focus->alt().Degrees(), vp.useRefraction) * dms::DegToRad;
+        centerA = vp.focus->az().radians();
+    }
+    else
+    {
+        focusY0 = vp.focus->dec().radians();
+        centerA = vp.focus->ra().radians();
+    }
+
+    // Equatorial-of-date -> horizontal linear map, built from the same routine as the CPU
+    // path. Columns: images of RA=0h Dec=0, RA=6h Dec=0 and the celestial pole (azimuth 0,
+    // altitude = latitude).
+    const CachingDms *lst = data->lst();
+    const CachingDms *lat = data->geo()->lat();
+    auto horizontalVector = [&](double raHours, double decDeg) -> QVector3D
+                            {
+                                SkyPoint p(raHours, decDeg);
+                                p.EquatorialToHorizontal(lst, lat);
+                                const double alt = p.alt().radians();
+                                const double az  = p.az().radians();
+                                return QVector3D(float(std::cos(alt) * std::cos(az)), float(std::cos(alt) * std::sin(az)),
+                                       float(std::sin(alt)));
+                            };
+    const QVector3D c0       = horizontalVector(0.0, 0.0);
+    const QVector3D c1       = horizontalVector(6.0, 0.0);
+    const double latRad      = lat->radians();
+    const QVector3D c2(float(std::cos(latRad)), 0.0f, float(std::sin(latRad)));
+    QMatrix3x3 equToHoriz;
+    equToHoriz(0, 0) = c0.x();
+    equToHoriz(1, 0) = c0.y();
+    equToHoriz(2, 0) = c0.z();
+    equToHoriz(0, 1) = c1.x();
+    equToHoriz(1, 1) = c1.y();
+    equToHoriz(2, 1) = c1.z();
+    equToHoriz(0, 2) = c2.x();
+    equToHoriz(1, 2) = c2.y();
+    equToHoriz(2, 2) = c2.z();
+
+    const Projector::Projection type = m_proj->type();
+    float cosMaxField = 0.0f;
+    if (type == Projector::Gnomonic)
+        cosMaxField = 0.02f;
+    else if (type == Projector::Stereographic)
+        cosMaxField = -1.0f;
+
+    m_tileProgram.bind();
+    m_tileProgram.setUniformValue("u_resolution", QVector2D(float(logical.width()), float(logical.height())));
+    m_tileProgram.setUniformValue("u_zoom", float(vp.zoomFactor));
+    m_tileProgram.setUniformValue("u_sizeMagLim", float(sizeMagLimit()));
+    m_tileProgram.setUniformValue("u_rotCos", float(vp.rotationAngle.cos()));
+    m_tileProgram.setUniformValue("u_rotSin", float(vp.rotationAngle.sin()));
+    m_tileProgram.setUniformValue("u_mirror", vp.mirror ? -1.0f : 1.0f);
+    m_tileProgram.setUniformValue("u_projType", int(type));
+    m_tileProgram.setUniformValue("u_cosMaxField", cosMaxField);
+    m_tileProgram.setUniformValue("u_altaz", vp.useAltAz ? 1 : 0);
+    m_tileProgram.setUniformValue("u_refract", vp.useRefraction ? 1 : 0);
+    m_tileProgram.setUniformValue("u_fillGround", vp.fillGround ? 1 : 0);
+    m_tileProgram.setUniformValue("u_centerA", float(centerA));
+    m_tileProgram.setUniformValue("u_sinY0", float(std::sin(focusY0)));
+    m_tileProgram.setUniformValue("u_cosY0", float(std::cos(focusY0)));
+    m_tileProgram.setUniformValue("u_y0", float(focusY0));
+    m_tileProgram.setUniformValue("u_altCrit", float(SkyPoint::altCrit));
+    m_tileProgram.setUniformValue("u_equToHoriz", equToHoriz);
+
+    static const char *categoryTextures[NUM_POINT_CATEGORIES] = { "star",
+                                                                  "open-cluster",
+                                                                  "globular-cluster",
+                                                                  "gaseous-nebula",
+                                                                  "planetary-nebula",
+                                                                  "galaxy",
+                                                                  "galaxy-cluster" };
+    for (int category = 0; category < NUM_POINT_CATEGORIES; ++category)
+    {
+        const quint32 texture = namedTexture(QLatin1String(categoryTextures[category]));
+        m_gl->glActiveTexture(GL_TEXTURE0 + category);
+        m_gl->glBindTexture(GL_TEXTURE_2D, texture);
+        const QByteArray name = QByteArrayLiteral("u_tex") + QByteArray::number(category);
+        m_tileProgram.setUniformValue(name.constData(), category);
+    }
+    m_gl->glActiveTexture(GL_TEXTURE0);
+
+    for (const FrameTile &tile : std::as_const(m_frameTiles))
+    {
+        auto it = m_tiles.find(tile.key);
+        if (it == m_tiles.end() || it->count <= 0 || !it->buffer.isCreated())
+            continue;
+
+        it->buffer.bind();
+        m_gl->glEnableVertexAttribArray(0);
+        m_gl->glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(TileVertex),
+                                    reinterpret_cast<const void *>(offsetof(TileVertex, ra)));
+        m_gl->glEnableVertexAttribArray(1);
+        m_gl->glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(TileVertex),
+                                    reinterpret_cast<const void *>(offsetof(TileVertex, mag)));
+        m_gl->glEnableVertexAttribArray(2);
+        m_gl->glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(TileVertex),
+                                    reinterpret_cast<const void *>(offsetof(TileVertex, r)));
+        m_gl->glEnableVertexAttribArray(3);
+        m_gl->glVertexAttribPointer(3, 1, GL_UNSIGNED_BYTE, GL_FALSE, sizeof(TileVertex),
+                                    reinterpret_cast<const void *>(offsetof(TileVertex, category)));
+        for (int loc = 0; loc < 4; ++loc)
+            m_vertexAttribDivisor(GLuint(loc), 1);
+
+        m_tileProgram.setUniformValue("u_magLim", tile.magLimit);
+        m_drawArraysInstanced(GL_TRIANGLES, 0, 6, it->count);
+    }
+
+    for (int loc = 0; loc < 4; ++loc)
+    {
+        m_vertexAttribDivisor(GLuint(loc), 0);
+        m_gl->glDisableVertexAttribArray(GLuint(loc));
+    }
+    m_tileProgram.release();
 }
 
 void SkyGLPainter::flushLines()

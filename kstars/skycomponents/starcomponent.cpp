@@ -312,6 +312,64 @@ void StarComponent::draw(SkyPainter *skyp)
 
     int nTrixels = 0;
 
+    if (skyp->usesTiledPoints())
+    {
+        // GPU path: submit each visible trixel once; the painter caches one GPU buffer per
+        // tile and projects the stars in the vertex shader.
+        const quint64 epochBucket = quint64(data->updateNum()->getJD() / 0.00069444);
+        while (region.hasNext())
+        {
+            const Trixel currentRegion = region.next();
+            StarList *starList = m_starIndex->at(currentRegion);
+            if (!starList || starList->isEmpty())
+                continue;
+
+            const quint64 key = skyTileKey(quintptr(this), currentRegion);
+            skyp->drawPointTile(key, epochBucket, maglim, [starList](SkyTilePointSink & sink)
+            {
+                for (StarObject *star : *starList)
+                {
+                    if (!star)
+                        continue;
+                    star->JITupdate();
+                    sink.addStar(star->ra().radians(), star->dec().radians(), star->mag(), star->spchar());
+                }
+            });
+
+            // Labels are only for the brightest stars; their screen position stays on the CPU.
+            if (!m_hideLabels)
+            {
+                for (auto &star : *starList)
+                {
+                    if (!star)
+                        continue;
+                    if (star->mag() > labelMagLim)
+                        break;
+                    if (star->updateID != updateID)
+                        star->JITupdate();
+                    bool visible = false;
+                    const QPointF p = proj->toScreen(star, true, &visible);
+                    if (visible)
+                        addLabel(p, star);
+                }
+            }
+        }
+
+        // Draw focusStar if not null
+        if (focusStar)
+        {
+            if (focusStar->updateID != updateID)
+                focusStar->JITupdate();
+            float mag = focusStar->mag();
+            skyp->drawPointSource(focusStar, mag, focusStar->spchar());
+        }
+
+        // Now draw each of our DeepStarComponents
+        for (auto &component : m_DeepStarComponents)
+            component->draw(skyp);
+        return;
+    }
+
     while (region.hasNext())
     {
         ++nTrixels;

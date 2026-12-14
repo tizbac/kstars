@@ -13,6 +13,8 @@
 #include <QList>
 #include <QPainter>
 
+#include <functional>
+
 class ConstellationsArt;
 class DeepSkyObject;
 class KSComet;
@@ -30,6 +32,54 @@ class SkyPoint;
 class Supernova;
 class CatalogObject;
 class ImageOverlay;
+
+/**
+ * @brief Sink that receives the point sources of one sky tile.
+ *
+ * Painters that batch point sources per sky tile and project them on the GPU (SkyGLPainter)
+ * build and cache one GPU buffer per tile. The sink is only used when a tile is (re)built, so
+ * the surrounding per-object work runs once per tile instead of once per frame.
+ */
+class SkyTilePointSink
+{
+    public:
+        virtual ~SkyTilePointSink() = default;
+
+        /**
+         * @brief Add a star to the tile.
+         * @param raRad right ascension at the current epoch, in radians
+         * @param decRad declination at the current epoch, in radians
+         * @param mag magnitude
+         * @param spectralType spectral type character (drives the colour)
+         */
+        virtual void addStar(double raRad, double decRad, float mag, char spectralType) = 0;
+
+        /**
+         * @brief Add a deep-sky object to the tile.
+         * @param raRad right ascension at the current epoch, in radians
+         * @param decRad declination at the current epoch, in radians
+         * @param mag magnitude
+         * @param sizeRad angular major-axis radius in radians (0 if unknown)
+         * @param objectType SkyObject::TYPE of the object (drives the symbol)
+         */
+        virtual void addObject(double raRad, double decRad, float mag, float sizeRad, int objectType) = 0;
+};
+
+/// Callback filling one sky tile; only invoked when the tile has to be (re)built.
+using SkyTileFill = std::function<void(SkyTilePointSink &)>;
+
+/**
+ * @brief Stable 64-bit identifier for a sky tile.
+ * @param source identifies the owning component (its address)
+ * @param trixel HTM trixel number within the component's mesh
+ * @param kind distinguishes tile groups inside one component
+ */
+inline quint64 skyTileKey(quint64 source, quint32 trixel, quint32 kind = 0)
+{
+    quint64 hash = source * 0x9E3779B97F4A7C15ULL;
+    hash ^= (quint64(trixel) << 8) ^ quint64(kind);
+    return hash;
+}
 
 /**
  * @short Draws things on the sky, without regard to backend.
@@ -129,6 +179,35 @@ class SkyPainter
         virtual bool drawPointSource(const SkyPoint *loc, float mag, char sp = 'A') = 0;
 
         /**
+         * @brief Whether the painter renders point sources from cached GPU tiles.
+         *
+         * When true, components submit one call per visible sky tile with drawPointTile()
+         * instead of calling drawPointSource() for every object, and skip per-object
+         * coordinate preparation and projection on the CPU.
+         */
+        virtual bool usesTiledPoints() const
+        {
+            return false;
+        }
+
+        /**
+         * @brief Draw one tile of point sources from a cached GPU buffer.
+         *
+         * @param key unique tile identifier, stable across frames
+         * @param revision changes whenever the tile's content changes; the tile is rebuilt
+         *        through @p fill only when the cached revision does not match
+         * @param magLimit faint magnitude limit of this tile for the current frame
+         * @param fill fills the tile through the supplied sink
+         */
+        virtual void drawPointTile(quint64 key, quint64 revision, float magLimit, const SkyTileFill &fill)
+        {
+            Q_UNUSED(key)
+            Q_UNUSED(revision)
+            Q_UNUSED(magLimit)
+            Q_UNUSED(fill)
+        }
+
+        /**
         * @short Draw a deep sky object (loaded from the new implementation)
         * @param obj the object to draw
         * @param drawImage if true, try to draw the image of the object
@@ -205,6 +284,13 @@ class SkyPainter
          * @return true if it was drawn
          */
         virtual bool drawImageOverlay(const QList<ImageOverlay> *imageOverlays, bool useCache = false) = 0;
+
+    protected:
+        /// Current star size magnitude limit (see setSizeMagLimit()).
+        float sizeMagLimit() const
+        {
+            return m_sizeMagLim;
+        }
 
     private:
         float m_sizeMagLim{ 10.0f };

@@ -121,6 +121,7 @@ class CatalogsComponent : public SkyComponent
             m_mainCache.clear();
             m_unknownMagCache.clear();
             m_catalog_colors = m_db_manager.get_catalog_colors();
+            ++m_tileGeneration;
         };
 
         /**
@@ -159,6 +160,8 @@ class CatalogsComponent : public SkyComponent
          * The cache holding the DSOs of unknown magnitude
          */
         TrixelCache<ObjectList> m_unknownMagCache;
+        /// Bumped on dropCache() so cached GPU tiles are rebuilt with the reloaded data.
+        quint64 m_tileGeneration{ 0 };
 
         /**
          * A trixel indexed map of lists containing manually loaded

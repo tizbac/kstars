@@ -157,6 +157,40 @@ void CatalogsComponent::draw(SkyPainter *skyp)
         }
     };
 
+    const bool tiled = skyp->usesTiledPoints();
+    // The cached tile is rebuilt when the filtering inputs or the epoch change; the filtered
+    // list is a pure function of these values and the cached catalog data.
+    const quint64 epochBucket = quint64(data->updateNum()->getJD() / 0.00069444);
+    const quint64 zoomBucket = quint64(llround(log10(zoomFactor) * 100000.0));
+    const quint64 magBucket = quint64(llround(double(maglim) * 100.0));
+    const quint64 tileRevision = epochBucket ^ (zoomBucket << 16) ^ (magBucket << 40) ^
+                                 (m_tileGeneration * 0x9E3779B97F4A7C15ULL);
+
+    // Converts a catalog object into a tile point for the tiled GPU path.
+    auto addTileObject = [](SkyTilePointSink & sink, CatalogObject * object)
+    {
+        object->JITupdate();
+        const double a = object->a();
+        const float sizeRad = a > 0.0 ? float(a * dms::PI / 10800.0) : 0.0f;
+        sink.addObject(object->ra().radians(), object->dec().radians(), object->mag(), sizeRad, object->type());
+    };
+
+    // Labels still need the projected screen position, so they keep a CPU pass over the
+    // filtered objects; only used by the tiled path.
+    auto drawTiledLabels = [&](std::vector<CatalogObject*> &objects)
+    {
+        if (hideLabels)
+            return;
+        for (CatalogObject *object : objects)
+        {
+            object->JITupdate();
+            bool visible = false;
+            const QPointF pos = proj.toScreen(object, true, &visible);
+            if (visible && proj.onScreen(pos))
+                labeler.drawNameLabel(object, pos, label_padding);
+        }
+    };
+
     // Helper lambda to JIT update and draw
     auto drawObjects = [&](std::vector<CatalogObject*> &objects)
     {
@@ -204,6 +238,37 @@ void CatalogsComponent::draw(SkyPainter *skyp)
         fillCache(objectsKnownMag, &CatalogsDB::DBManager::get_objects_in_trixel_no_nulls, trixel);
         drawListKnownMag.clear();
 
+        if (tiled && hideLabels)
+        {
+            // Filter inside the tile builder: runs once per content/zoom change, not per frame.
+            const quint64 key = skyTileKey(quintptr(this), trixel, 0);
+            skyp->drawPointTile(key, tileRevision, maglim, [&](SkyTilePointSink & sink)
+            {
+                for (const auto &object : objectsKnownMag.data())
+                {
+                    const auto mag          = object.mag();
+                    const auto a            = object.a(); // major axis
+                    const double size       = a * sizeScale;
+                    const bool magCriterion = (mag < maglim);
+
+                    if (!magCriterion)
+                    {
+                        break; // the known-mag objects are strictly sorted by
+                        // magnitude, unknown magnitude first
+                    }
+
+                    bool sizeCriterion =
+                        (size > 1.0 || size == 0 || zoomFactor > 2000.);
+
+                    if (!sizeCriterion)
+                        break;
+
+                    addTileObject(sink, const_cast<CatalogObject*>(&object));
+                }
+            });
+            continue;
+        }
+
         // Filter based on magnitude and size
         for (const auto &object : objectsKnownMag.data())
         {
@@ -227,6 +292,18 @@ void CatalogsComponent::draw(SkyPainter *skyp)
             drawListKnownMag.push_back(const_cast<CatalogObject*>(&object));
         }
 
+        if (tiled)
+        {
+            const quint64 key = skyTileKey(quintptr(this), trixel, 0);
+            skyp->drawPointTile(key, tileRevision, maglim, [&](SkyTilePointSink & sink)
+            {
+                for (CatalogObject *object : drawListKnownMag)
+                    addTileObject(sink, object);
+            });
+            drawTiledLabels(drawListKnownMag);
+            continue;
+        }
+
         // JIT update and draw
         drawObjects(drawListKnownMag);
     }
@@ -247,6 +324,38 @@ void CatalogsComponent::draw(SkyPainter *skyp)
             // Fill cache
             auto &objectsUnknownMag = m_unknownMagCache[trixel];
             fillCache(objectsUnknownMag, &CatalogsDB::DBManager::get_objects_in_trixel_null_mag, trixel);
+
+            if (tiled && hideLabels)
+            {
+                // Filter inside the tile builder: runs once per content/zoom change, not per frame.
+                const quint64 key = skyTileKey(quintptr(this), trixel, 1);
+                skyp->drawPointTile(key, tileRevision, maglim, [&](SkyTilePointSink & sink)
+                {
+                    for (const auto &object : objectsUnknownMag.data())
+                    {
+                        auto a      = object.a(); // major axis
+                        double size = a * sizeScale;
+
+                        // For objects of unknown mag but known size, adjust
+                        // display behavior as if it were 22 mags/arcsec² =
+                        // 13.1 mag/arcmin² surface brightness, comparing it
+                        // to the magnitude limit.
+                        bool magCriterion = (a <= 0.0 || (13.1 - 5 * log10(a)) < maglim);
+
+                        if (!magCriterion)
+                            continue;
+
+                        bool sizeCriterion =
+                            (size > 1.0 || (size == 0 && object.type() != SkyObject::GALAXY) || zoomFactor > 10000.);
+
+                        if (!sizeCriterion)
+                            continue;
+
+                        addTileObject(sink, const_cast<CatalogObject*>(&object));
+                    }
+                });
+                continue;
+            }
 
             // Filter
             QtConcurrent::blockingMap(
@@ -274,6 +383,18 @@ void CatalogsComponent::draw(SkyPainter *skyp)
                 QMutexLocker _{&drawListUnknownMagLock};
                 drawListUnknownMag.push_back(const_cast<CatalogObject*>(&object));
             });
+
+            if (tiled)
+            {
+                const quint64 key = skyTileKey(quintptr(this), trixel, 1);
+                skyp->drawPointTile(key, tileRevision, maglim, [&](SkyTilePointSink & sink)
+                {
+                    for (CatalogObject *object : drawListUnknownMag)
+                        addTileObject(sink, object);
+                });
+                drawTiledLabels(drawListUnknownMag);
+                continue;
+            }
 
             // JIT update and draw
             drawObjects(drawListUnknownMag);

@@ -69,6 +69,16 @@ class SkyGLPainter : public SkyPainter
         bool drawAsteroid(KSAsteroid * ast) override;
         bool drawPointSource(const SkyPoint * loc, float mag, char sp = 'A') override;
         bool drawCatalogObject(const CatalogObject & obj) override;
+
+        /**
+         * @brief True when the tiled point pass is available (shader and instancing supported).
+         *
+         * Point sources are then submitted per sky tile through drawPointTile(), cached in
+         * one GPU buffer per tile, culled by the callers' visible-trixel iteration and
+         * projected in the vertex shader instead of per object on the CPU.
+         */
+        bool usesTiledPoints() const override;
+        void drawPointTile(quint64 key, quint64 revision, float magLimit, const SkyTileFill & fill) override;
         bool drawPlanet(KSPlanetBase * planet) override;
         bool drawEarthShadow(KSEarthShadow * shadow) override;
         void drawObservingList(const QList<SkyObject *> &obs) override;
@@ -154,10 +164,40 @@ class SkyGLPainter : public SkyPainter
         /// Rasterize @a text and queue it as a sprite anchored at @a pos.
         void queueTextSprite(const QPointF & pos, const QString & text, const QFont & font, const QColor & color);
 
+        /// One point of a GPU-projected sky tile (per-instance attributes of the tiled pass).
+        struct TileVertex
+        {
+            float ra, dec;      ///< current-epoch coordinates in radians
+            float mag;
+            /// Angular radius in radians for deep-sky objects; negative for stars, whose
+            /// symbol size is derived from the magnitude in the shader.
+            float sizeRad;
+            quint8 r, g, b, a;
+            quint8 category;    ///< symbol texture index (see PointCategory)
+            quint8 pad[3];
+        };
+        struct TileEntry
+        {
+            QOpenGLBuffer buffer { QOpenGLBuffer::VertexBuffer };
+            quint64 revision { 0 };
+            int count { 0 };
+        };
+        struct FrameTile
+        {
+            quint64 key;
+            float magLimit;
+        };
+        class TileSink;
+
         void flushFills();
         void flushLines();
         void flushPoints();
+        void flushTiles();
         void flushSprites(const QVector < Sprite > &sprites);
+        /// Release the cached tile buffers (context loss or destruction).
+        void clearTileCache();
+        /// Resolve the instancing entry points; the tiled pass stays off without them.
+        bool initTilePass();
 
         static PointCategory categoryForType(SkyObject::TYPE type);
         /// Color of a star of the given spectral type, honouring the star color options.
@@ -174,8 +214,26 @@ class SkyGLPainter : public SkyPainter
         QOpenGLShaderProgram m_texturedProgram;
         /// Solid lines and fills: a_pos, a_color.
         QOpenGLShaderProgram m_solidProgram;
+        /// GPU-projected point tiles: per-instance attributes, instanced quads.
+        QOpenGLShaderProgram m_tileProgram;
+        bool m_tileReady { false };
         QOpenGLBuffer m_texturedBuffer;
         QOpenGLBuffer m_solidBuffer;
+
+        /// Cached GPU buffers of the visible sky tiles, keyed by the callers' tile id.
+        QHash < quint64, TileEntry > m_tiles;
+        /// Scratch vertex storage used while (re)building a tile.
+        QVector < TileVertex > m_tileScratch;
+        /// Tiles submitted for the current frame (in submission order).
+        QVector < FrameTile > m_frameTiles;
+        void (*m_drawArraysInstanced)(GLenum, GLint, GLsizei, GLsizei)
+        {
+            nullptr
+        };
+        void (*m_vertexAttribDivisor)(GLuint, GLuint)
+        {
+            nullptr
+        };
 
         QVector < TexturedVertex > m_points[NUM_POINT_CATEGORIES];
         QVector < SolidVertex > m_lines;
