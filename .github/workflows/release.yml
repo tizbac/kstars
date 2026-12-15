@@ -48,6 +48,16 @@ jobs:
           VERSION: ${{ steps.ver.outputs.pkgver }}
           REVISION: ${{ steps.ver.outputs.revision }}
           OUT_DIR: ${{ github.workspace }}/dist
+      # Both distros produce the same filename; suffix it so the two artifacts
+      # do not overwrite each other when merged into the release.
+      - name: Rename .deb per distro
+        run: |
+          cd dist
+          for f in *.deb; do
+            [ -e "$f" ] || continue
+            mv "$f" "${f%.deb}-${{ matrix.distro }}.deb"
+          done
+          ls -la
       - uses: actions/upload-artifact@v4
         with:
           name: deb-${{ matrix.distro }}
@@ -86,6 +96,8 @@ jobs:
       - name: Create/update the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          # The job has no git checkout, so gh cannot infer the repository.
+          GH_REPO: ${{ github.repository }}
         run: |
           set -ex
           ls -la dist

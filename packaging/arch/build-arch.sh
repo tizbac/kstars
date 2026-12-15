@@ -49,6 +49,9 @@ ls -la "$WORK"/*.pkg.tar.zst
 # strip the epoch for the uploaded artifact.
 mkdir -p out
 for f in "$WORK"/*.pkg.tar.zst; do
+    # Recent pacman auto-splits an (empty, since package() strips first) -debug
+    # package; it is not part of the release.
+    case "$(basename "$f")" in *-debug-*) continue ;; esac
     cp "$f" "out/$(basename "$f" | sed -E 's/-[0-9]+:/-/')"
 done
 ls -la out/
