@@ -42,7 +42,8 @@ install_pkgs build-essential cmake ninja-build extra-cmake-modules ca-certificat
 # source, the same version the Arch package ships.
 rm -rf /tmp/stellarsolver
 git clone --depth 1 --branch v2.8 https://github.com/rlancaste/stellarsolver.git /tmp/stellarsolver \
-    || git clone --depth 1 --branch 2.8 https://github.com/rlancaste/stellarsolver.git /tmp/stellarsolver
+    || git clone --depth 1 --branch 2.8 https://github.com/rlancaste/stellarsolver.git /tmp/stellarsolver \
+    || git clone --depth 1 https://github.com/rlancaste/stellarsolver.git /tmp/stellarsolver
 cmake -B /tmp/stellarsolver/build -S /tmp/stellarsolver -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF -DBUILD_SHARED_LIBS=OFF
 cmake --build /tmp/stellarsolver/build -j"$(nproc)"
@@ -82,7 +83,8 @@ find /tmp/stage -name '*.debug' -delete
 # whose soname (libstellarsolver6.so.2) no distro package provides; ship it inside
 # the .deb so the package stays self-contained and ldd() resolves it too.
 mkdir -p /tmp/stage/usr/lib/x86_64-linux-gnu
-cp -a /usr/local/lib/libstellarsolver6.so* /tmp/stage/usr/lib/x86_64-linux-gnu/ 2>/dev/null || true
+cp -a /usr/local/lib/libstellarsolver6.so* /usr/lib/x86_64-linux-gnu/libstellarsolver6.so* \
+    /tmp/stage/usr/lib/x86_64-linux-gnu/ 2>/dev/null || true
 
 # ---- dependencies: ldd() of the built binary, mapped to distro packages ----
 LD_LIBRARY_PATH=/tmp/stage/usr/lib/x86_64-linux-gnu ldd /tmp/stage/usr/bin/kstars |

@@ -11,8 +11,11 @@ TAG=${TAG:?TAG must be set}
 REPO_URL=${REPO_URL:-https://github.com/tizbac/kstars.git}
 
 # Dependencies of packaging/arch/PKGBUILD (makepkg --syncdeps needs root).
+# ca-certificates/curl are needed by makepkg to fetch the source tarball;
+# zstd by makepkg's default package compression.
 pacman -Sy --needed --noconfirm \
     base-devel git cmake ninja extra-cmake-modules eigen \
+    ca-certificates curl zstd \
     breeze-icons cfitsio gsl kconfig kconfigwidgets kcoreaddons kdbusaddons ki18n \
     kio knewstuff knotifyconfig kplotting kwidgetsaddons kxmlgui \
     libindi libraw libxisf opencv qt6-base qt6-declarative qt6-graphs qt6-svg \
@@ -32,6 +35,10 @@ WORK=/tmp/archpkg
 rm -rf "$WORK"
 mkdir -p "$WORK"
 cp packaging/arch/PKGBUILD "$WORK/"
+# The PKGBUILD pins the sha256 of the default commit; for another tag compute
+# the checksum of that tag's tarball and rewrite it.
+TARBALL_SHA=$(curl -sL "https://github.com/tizbac/kstars/archive/${SRC_COMMIT}.tar.gz" | sha256sum | cut -d' ' -f1)
+sed -i "s|^sha256sums=.*|sha256sums=('${TARBALL_SHA}')|" "$WORK/PKGBUILD"
 useradd -m builder 2>/dev/null || true
 chown -R builder "$WORK"
 

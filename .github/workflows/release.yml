@@ -87,6 +87,8 @@ jobs:
           set -ex
           ls -la dist
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --generate-notes
+            gh release create "$TAG" --title "$TAG" \
+              --notes "KStars master build $TAG: Arch package, Debian 13 (trixie) and Ubuntu 24.04 (noble) .deb." \
+              || gh release create "$TAG" --generate-notes
           fi
           gh release upload "$TAG" dist/* --clobber
