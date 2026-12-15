@@ -1,0 +1,92 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build and release, e.g. v3.8.7-2"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  deb:
+    name: .deb (${{ matrix.distro }})
+    strategy:
+      matrix:
+        include:
+          - distro: trixie
+            image: debian:trixie
+          - distro: noble
+            image: ubuntu:24.04
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    steps:
+      - name: Install git
+        run: |
+          if command -v apt-get >/dev/null 2>&1; then
+            apt-get update -qq && apt-get install -y --no-install-recommends git
+          fi
+      - uses: actions/checkout@v4
+      - id: ver
+        run: |
+          echo "pkgver=${TAG#v}" | sed 's/-.*//' >> "$GITHUB_OUTPUT"
+          echo "revision=${TAG##*-}" >> "$GITHUB_OUTPUT"
+      - name: Build .deb
+        run: bash packaging/deb/build-deb.sh
+        env:
+          DISTRO: ${{ matrix.distro }}
+          VERSION: ${{ steps.ver.outputs.pkgver }}
+          REVISION: ${{ steps.ver.outputs.revision }}
+          OUT_DIR: ${{ github.workspace }}/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.distro }}
+          path: dist/*.deb
+
+  arch:
+    name: Arch package
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install git
+        run: pacman -Sy --needed --noconfirm git
+      - uses: actions/checkout@v4
+      - name: Build Arch package
+        run: bash packaging/arch/build-arch.sh
+        env:
+          TAG: ${{ env.TAG }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch
+          path: out/*.pkg.tar.zst
+
+  release:
+    needs: [deb, arch]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: deb-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: arch
+          path: dist
+      - name: Create/update the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -ex
+          ls -la dist
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --generate-notes
+          fi
+          gh release upload "$TAG" dist/* --clobber

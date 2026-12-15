@@ -1,0 +1,49 @@
+# Maintainer: Tiziano Bacocco <tizbac2@gmail.com>
+#
+# KStars build based on the KStars master branch (3.8.7 development cycle),
+# with the user's Ekos features.
+#
+# SRC_COMMIT, PKGVER and PKGREL are supplied by the release script (packaging/arch/build-arch.sh);
+# the defaults below describe the most recent released tag.
+#
+# Branch: https://github.com/tizbac/kstars/tree/master
+
+: "${SRC_COMMIT:=2779e029ffd4dfa87503f99e3e054b168207b57f}"
+
+pkgname=kstars-tizbac
+pkgver=${PKGVER:-3.8.7}
+pkgrel=${PKGREL:-1}
+epoch=1
+pkgdesc="Desktop Planetarium with manual dome, pointing offset, Auto Center, tabs, Bahtinov focus tools, an experimental OpenGL skymap, an artificial flat 3D view and auto non-sidereal tracking rates"
+url="https://github.com/tizbac/kstars"
+arch=(x86_64)
+license=(GPL-2.0-or-later LGPL-2.1-or-later)
+provides=(kstars)
+conflicts=(kstars)
+depends=(breeze-icons cfitsio hicolor-icon-theme glibc gsl kconfig kconfigwidgets kcoreaddons
+         kdbusaddons ki18n kio knewstuff knotifyconfig kplotting kwidgetsaddons kxmlgui libgcc
+         libstdc++ libindi libraw libxisf opencv qt6-base qt6-declarative qt6-graphs qt6-svg
+         qt6-websockets qtkeychain-qt6 stellarsolver wcslib zlib)
+makedepends=(cmake extra-cmake-modules eigen)
+optdepends=('xplanet: XPlanet support')
+
+source=("https://github.com/tizbac/kstars/archive/${SRC_COMMIT}.tar.gz")
+sha256sums=('b5ea8908db2df82a6b7b71be2a33812c10c863659dd835f167bb8af31ccb126f')
+
+build() {
+  cmake -B build -S "kstars-${SRC_COMMIT}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_TESTING=OFF \
+    -DBUILD_WITH_QT6=ON
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+
+  # The upstream build can leave debug information in the installed binary even
+  # with CMAKE_BUILD_TYPE=Release. Strip it so the package is not hundreds of
+  # megabytes larger than necessary.
+  find "$pkgdir" -type f -name kstars -exec strip {} +
+  find "$pkgdir" -type f -name '*.debug' -delete
+}
