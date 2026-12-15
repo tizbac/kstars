@@ -100,7 +100,9 @@ dpkg -S $(tr '\n' ' ' < /tmp/dep-paths2) 2>/dev/null | grep -v "^diversion" | cu
         echo "$pkg"
     fi
 done > /tmp/dep-final
-DEPS=$(paste -sd, -s < /tmp/dep-final | sed 's/,/, /g')
+# NOTE: use a single -s. Recent coreutils (uutils, e.g. Ubuntu 26.04) reject a
+# repeated '--serial' flag; the old -sd, -s form only worked by luck on Debian.
+DEPS=$(paste -sd, < /tmp/dep-final | sed 's/,/, /g')
 echo "Depends: $DEPS"
 
 # ---- assemble the .deb ----
