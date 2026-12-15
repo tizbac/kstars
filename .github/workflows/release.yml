@@ -23,8 +23,11 @@ jobs:
         include:
           - distro: trixie
             image: debian:trixie
-          - distro: noble
-            image: ubuntu:24.04
+          # Ubuntu 24.04 (noble) only ships Qt 6.4 / KF6 5.245, but KStars master
+          # requires Qt >= 6.6 and KF6 >= 6.6 (CMakeLists QT_MIN_VERSION/
+          # KF6_MIN_VERSION), so the Ubuntu target is 26.04 (Qt 6.10, KF6 6.24).
+          - distro: 26.04
+            image: ubuntu:26.04
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     steps:
@@ -88,7 +91,7 @@ jobs:
           ls -la dist
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "$TAG" \
-              --notes "KStars master build $TAG: Arch package, Debian 13 (trixie) and Ubuntu 24.04 (noble) .deb." \
+              --notes "KStars master build $TAG: Arch package, Debian 13 (trixie) and Ubuntu 26.04 .deb." \
               || gh release create "$TAG" --generate-notes
           fi
           gh release upload "$TAG" dist/* --clobber

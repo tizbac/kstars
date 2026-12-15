@@ -44,5 +44,11 @@ chown -R builder "$WORK"
 
 su builder -c "cd $WORK && SRC_COMMIT=$SRC_COMMIT PKGVER=$PKGVER PKGREL=$PKGREL makepkg -f --noconfirm"
 ls -la "$WORK"/*.pkg.tar.zst
+# GitHub artifacts reject the epoch colon in the package filename
+# (kstars-tizbac-1:3.8.7-2-...). pacman does not care about filenames, so
+# strip the epoch for the uploaded artifact.
 mkdir -p out
-cp "$WORK"/*.pkg.tar.zst out/
+for f in "$WORK"/*.pkg.tar.zst; do
+    cp "$f" "out/$(basename "$f" | sed -E 's/-[0-9]+:/-/')"
+done
+ls -la out/
